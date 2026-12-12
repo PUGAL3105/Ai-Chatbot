@@ -1,0 +1,178 @@
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID
+
+from app.core.exceptions import AuthorizationError, InputValidationError, NotFoundError
+from app.repositories.audit_repository import AuditRepository
+from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.user_repository import AuthenticatedUser
+from app.schemas.chat import ActionConfirmResponse, NavigationAction, PendingAction
+
+ALLOWED_NAVIGATION_ROUTES: dict[str, str] = {
+    "dashboard": "Open Dashboard",
+    "my_requests": "Open My Requests",
+    "reports": "Open Reports",
+    "help_center": "Open Help Center",
+    "settings": "Open Settings",
+}
+
+SUPPORTED_ACTIONS: dict[str, dict[str, str]] = {
+    "create_support_ticket": {
+        "permission": "create_ticket",
+        "title": "Create support ticket",
+    }
+}
+
+
+class ActionService:
+    """Validates allow-listed route navigation and manages confirmation-gated actions."""
+
+    def __init__(
+        self,
+        convo_repo: ConversationRepository,
+        audit_repo: AuditRepository,
+    ) -> None:
+        self.convo_repo = convo_repo
+        self.audit_repo = audit_repo
+
+    @staticmethod
+    def validate_navigation(route_key: str | None) -> NavigationAction | None:
+        if not route_key:
+            return None
+        key = route_key.strip().lower()
+        if key not in ALLOWED_NAVIGATION_ROUTES:
+            return None
+        return NavigationAction(route_key=key, label=ALLOWED_NAVIGATION_ROUTES[key])
+
+    @staticmethod
+    def get_allowed_routes() -> list[NavigationAction]:
+        return [
+            NavigationAction(route_key=k, label=v)
+            for k, v in ALLOWED_NAVIGATION_ROUTES.items()
+        ]
+
+    async def stage_proposed_action(
+        self,
+        proposed_action: dict[str, Any] | None,
+        conversation_id: UUID,
+        message_id: UUID,
+        current_user: AuthenticatedUser,
+    ) -> PendingAction | None:
+        if not proposed_action:
+            return None
+
+        action_type = str(proposed_action.get("action_type", "")).strip()
+        spec = SUPPORTED_ACTIONS.get(action_type)
+        if not spec:
+            return None
+
+        if not current_user.has_permission(spec["permission"]):
+            await self.audit_repo.record(
+                event_type="action_proposal_denied",
+                resource_type="action",
+                outcome="denied",
+                user_id=current_user.id,
+                metadata={"action_type": action_type},
+            )
+            return None
+
+        summary = str(proposed_action.get("summary", "")).strip()[:500]
+        if not summary:
+            summary = "Assistance requested from chat assistant"
+        category = str(proposed_action.get("category", "general")).strip()[:64] or "general"
+
+        payload = {"summary": summary, "category": category}
+        record = await self.convo_repo.create_action_record(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            user_id=current_user.id,
+            action_type=action_type,
+            title=spec["title"],
+            summary=summary,
+            payload=payload,
+        )
+        await self.audit_repo.record(
+            event_type="action_proposed",
+            resource_type="action",
+            resource_id=str(record.id),
+            outcome="pending",
+            user_id=current_user.id,
+            metadata={"action_type": action_type},
+        )
+        return PendingAction(
+            action_id=record.id,
+            action_type=record.action_type,
+            title=record.title,
+            summary=record.summary,
+            payload=record.payload,
+            status="pending",
+        )
+
+    async def confirm_action(
+        self,
+        action_id: UUID,
+        confirm: bool,
+        current_user: AuthenticatedUser,
+    ) -> ActionConfirmResponse:
+        record = await self.convo_repo.get_action_record(action_id)
+        if record is None:
+            raise NotFoundError("Action proposal not found.")
+
+        if record.user_id != current_user.id and not current_user.is_admin:
+            raise AuthorizationError("You are not authorized to confirm this action.")
+
+        if record.status != "pending":
+            raise InputValidationError(
+                f"This action has already been {record.status}."
+            )
+
+        spec = SUPPORTED_ACTIONS.get(record.action_type)
+        if not spec or not current_user.has_permission(spec["permission"]):
+            raise AuthorizationError("Insufficient permissions for this action.")
+
+        now = datetime.now(timezone.utc)
+        record.confirmed_at = now
+
+        if not confirm:
+            record.status = "cancelled"
+            record.result = {"cancelled_by": str(current_user.id)}
+            await self.audit_repo.record(
+                event_type="action_cancelled",
+                resource_type="action",
+                resource_id=str(record.id),
+                outcome="cancelled",
+                user_id=current_user.id,
+                metadata={"action_type": record.action_type},
+            )
+            return ActionConfirmResponse(
+                success=True,
+                action_id=record.id,
+                status="cancelled",
+                message="Action was cancelled. No changes were made.",
+                result=record.result,
+            )
+
+        # Execute validated application action through backend service
+        ticket_ref = f"SUP-{str(record.id)[:8].upper()}"
+        record.status = "executed"
+        record.result = {
+            "ticket_id": ticket_ref,
+            "summary": record.payload.get("summary", record.summary),
+            "category": record.payload.get("category", "general"),
+            "status": "open",
+        }
+        await self.audit_repo.record(
+            event_type="action_executed",
+            resource_type="action",
+            resource_id=str(record.id),
+            outcome="executed",
+            user_id=current_user.id,
+            metadata={"action_type": record.action_type, "ticket_id": ticket_ref},
+        )
+        return ActionConfirmResponse(
+            success=True,
+            action_id=record.id,
+            status="executed",
+            message=f"Support ticket {ticket_ref} created successfully.",
+            result=record.result,
+        )

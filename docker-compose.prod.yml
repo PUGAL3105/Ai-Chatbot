@@ -1,0 +1,54 @@
+# Production hardening overlay:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+services:
+  postgres:
+    restart: unless-stopped
+    ports: []
+    networks:
+      - backend_net
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    cpus: 1.0
+
+  redis:
+    restart: unless-stopped
+    ports: []
+    networks:
+      - backend_net
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+
+  backend:
+    restart: unless-stopped
+    ports: []
+    networks:
+      - backend_net
+      - edge_net
+    volumes:
+      - fastembed_cache:/tmp/fastembed_cache
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1536m
+    cpus: 1.5
+
+  frontend:
+    restart: unless-stopped
+    networks:
+      - edge_net
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+
+networks:
+  backend_net:
+    internal: true
+  edge_net:
+    driver: bridge
+
+volumes:
+  fastembed_cache:

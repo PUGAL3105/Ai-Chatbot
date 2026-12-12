@@ -1,0 +1,43 @@
+# Staging & Production Deployment Overlay
+# Usage: docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d --build
+# Requires staging secrets injected via environment or host secret manager (never commit .env).
+
+services:
+  postgres:
+    ports: []
+    networks:
+      - backend_net
+    restart: unless-stopped
+
+  redis:
+    ports: []
+    networks:
+      - backend_net
+    restart: unless-stopped
+
+  backend:
+    environment:
+      APP_ENV: staging
+      FASTEMBED_CACHE_PATH: /tmp/fastembed_cache
+    volumes:
+      - fastembed_cache:/tmp/fastembed_cache
+    networks:
+      - backend_net
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+  frontend:
+    networks:
+      - backend_net
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  backend_net:
+    driver: bridge
+
+volumes:
+  fastembed_cache:
