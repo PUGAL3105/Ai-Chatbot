@@ -79,8 +79,10 @@ describe("ChatPanel", () => {
       />
     );
 
-    expect(screen.getByText("Welcome to AI Assistant")).toBeInTheDocument();
-    expect(screen.getByText("Find a feature")).toBeInTheDocument();
+    expect(
+      screen.getByText("I'm your Road Rescue AI Assistant.")
+    ).toBeInTheDocument();
+    expect(screen.getByText("Check Booking Status")).toBeInTheDocument();
 
     const input = screen.getByLabelText("Message input");
     fireEvent.change(input, { target: { value: "Where can I find my report?" } });
@@ -135,7 +137,7 @@ describe("ChatPanel", () => {
       />
     );
 
-    fireEvent.click(screen.getByText("Contact support"));
+    fireEvent.click(screen.getByText("Help with My Account"));
 
     await waitFor(() => {
       expect(screen.getByText("Confirm this action")).toBeInTheDocument();
@@ -210,36 +212,18 @@ describe("ChatPanel", () => {
     expect(document.querySelector("script")).toBeNull();
   });
 
-  it("supports searching and renaming conversations in the sidebar", async () => {
-    vi.mocked(chatApi.listConversations).mockResolvedValue([
-      {
-        id: "c-1",
-        title: "Reports Help",
-        created_at: "2026-12-09T10:00:00Z",
-        updated_at: "2026-12-09T10:05:00Z",
-        message_count: 2,
-        last_message_preview: "Open Reports and click Download.",
-        last_message_at: "2026-12-09T10:05:00Z",
-      },
-      {
-        id: "c-2",
-        title: "Billing Question",
-        created_at: "2026-12-09T09:00:00Z",
-        updated_at: "2026-12-09T09:05:00Z",
-        message_count: 2,
-        last_message_preview: "Monthly invoices are under Settings.",
-        last_message_at: "2026-12-09T09:05:00Z",
-      },
-    ]);
-    vi.mocked(chatApi.renameConversation).mockResolvedValue({
-      id: "c-1",
-      title: "Q4 Reports Guide",
-      created_at: "2026-12-09T10:00:00Z",
-      updated_at: "2026-12-09T10:10:00Z",
-      message_count: 2,
-      last_message_preview: "Open Reports and click Download.",
-      last_message_at: "2026-12-09T10:05:00Z",
-    });
+  it("triggers quick question prompt on click", async () => {
+    vi.mocked(chatApi.sendMessageStream).mockImplementation(
+      async (_token, _message, _convoId, callbacks) => {
+        callbacks.onMeta?.({ conversation_id: "convo-quick", sources: [] });
+        callbacks.onDelta?.("Road Rescue covers metro and highway corridors 24/7.");
+        callbacks.onDone?.({
+          message_id: "msg-quick",
+          suggested_navigation: null,
+          pending_action: null,
+        });
+      }
+    );
 
     render(
       <ChatPanel
@@ -251,24 +235,12 @@ describe("ChatPanel", () => {
       />
     );
 
-    await waitFor(() => {
-      expect(screen.getByText("Reports Help")).toBeInTheDocument();
-    });
-
-    const searchInput = screen.getByLabelText("Search conversations");
-    fireEvent.change(searchInput, { target: { value: "Billing" } });
-    expect(screen.queryByText("Reports Help")).not.toBeInTheDocument();
-    expect(screen.getByText("Billing Question")).toBeInTheDocument();
-
-    fireEvent.change(searchInput, { target: { value: "" } });
-    fireEvent.click(screen.getByLabelText("Rename conversation Reports Help"));
-
-    const renameInput = screen.getByLabelText("Rename conversation title");
-    fireEvent.change(renameInput, { target: { value: "Q4 Reports Guide" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByText("View Service Areas"));
 
     await waitFor(() => {
-      expect(screen.getByText("Q4 Reports Guide")).toBeInTheDocument();
+      expect(
+        screen.getByText("Road Rescue covers metro and highway corridors 24/7.")
+      ).toBeInTheDocument();
     });
   });
 
@@ -377,7 +349,9 @@ describe("ChatPanel", () => {
       expect(screen.getByText("Partial streamed answer")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Stop generation" }));
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Stop generating" })[0]
+    );
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("Generation stopped.");

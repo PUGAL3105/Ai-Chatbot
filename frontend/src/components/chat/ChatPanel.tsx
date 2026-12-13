@@ -6,16 +6,23 @@ import type {
   RouteKey,
   UserProfile,
 } from "../../types/chat";
-import { ChatHeader } from "./ChatHeader";
-import { ChatSidebar } from "./ChatSidebar";
+import { QuickQuestionButtons } from "../rescue/QuickQuestionButtons";
+import { WelcomeBanner } from "../rescue/WelcomeBanner";
+import { ChatComposer } from "./ChatComposer";
 import { MessageBubble } from "./MessageBubble";
-import { WelcomeScreen } from "./WelcomeScreen";
+import { ErrorState, LoadingIndicator } from "./StateViews";
 
 interface ChatPanelProps {
   token: string | null;
   user?: UserProfile | null;
-  isOpen: boolean;
-  onClose: () => void;
+  isOpen?: boolean;
+  enterToSend?: boolean;
+  showTimestamps?: boolean;
+  activeConversationId?: string | null;
+  onActiveConversationChange?: (id: string | null) => void;
+  onConversationsRefresh?: (list: ConversationSummary[]) => void;
+  externalPromptRequest?: { id: number; text: string } | null;
+  onClose?: () => void;
   onNavigate: (routeKey: RouteKey) => void;
   onRequireLogin: () => void;
 }
@@ -31,22 +38,29 @@ const DEFAULT_ALLOWED_ROUTES = new Set<string>([
 export const ChatPanel: React.FC<ChatPanelProps> = ({
   token,
   user = null,
-  isOpen,
-  onClose,
+  isOpen = true,
+  enterToSend = true,
+  showTimestamps = true,
+  activeConversationId: controlledConvoId,
+  onActiveConversationChange,
+  onConversationsRefresh,
+  externalPromptRequest = null,
   onNavigate,
   onRequireLogin,
 }) => {
-  const [status, setStatus] = useState<"online" | "degraded" | "offline">("online");
   const [allowedRouteKeys, setAllowedRouteKeys] = useState<Set<string>>(
     DEFAULT_ALLOWED_ROUTES
   );
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
-  const [unreadConversationIds, setUnreadConversationIds] = useState<Set<string>>(
-    () => new Set()
-  );
-  const [mobileView, setMobileView] = useState<"list" | "chat">("chat");
+  const [internalConvoId, setInternalConvoId] = useState<string | null>(null);
+  const activeConversationId =
+    controlledConvoId !== undefined ? controlledConvoId : internalConvoId;
+
+  const setActiveConversationId = (id: string | null) => {
+    setInternalConvoId(id);
+    onActiveConversationChange?.(id);
+  };
+
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
@@ -59,6 +73,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const loadedConvoRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -67,13 +82,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       .getStatus()
       .then((res) => {
         if (cancelled) return;
-        setStatus(res.status);
         if (res.allowed_routes?.length) {
           setAllowedRouteKeys(new Set(res.allowed_routes.map((r) => r.route_key)));
         }
       })
       .catch(() => {
-        if (!cancelled) setStatus("offline");
+        // Status pill handled by TopNavbar
       });
     return () => {
       cancelled = true;
@@ -81,29 +95,54 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen || !token) {
-      setConversations([]);
+    if (!token) {
+      setMessages([]);
+      loadedConvoRef.current = null;
       return;
     }
+    if (!activeConversationId) {
+      if (loadedConvoRef.current !== null) {
+        setMessages([]);
+        loadedConvoRef.current = null;
+      }
+      return;
+    }
+    if (loadedConvoRef.current === activeConversationId) return;
+
     chatApi
-      .listConversations(token)
-      .then((list) => {
-        setConversations(list);
+      .getConversation(token, activeConversationId)
+      .then((detail) => {
+        loadedConvoRef.current = detail.id;
+        setMessages(
+          detail.messages.map((m) => ({
+            ...m,
+            clientStatus: m.role === "user" ? "sent" : undefined,
+          }))
+        );
       })
-      .catch(() => {
-        // Keep panel usable even if history list fails temporarily
+      .catch((err) => {
+        setErrorBanner(
+          err instanceof ApiError ? err.message : "Failed to load conversation."
+        );
       });
-  }, [isOpen, token]);
+  }, [token, activeConversationId]);
 
   useEffect(() => {
-    if (isOpen && mobileView === "chat") {
+    if (isOpen) {
       inputRef.current?.focus();
     }
-  }, [isOpen, mobileView]);
+  }, [isOpen]);
 
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isLoading]);
+
+  useEffect(() => {
+    if (externalPromptRequest && externalPromptRequest.text.trim()) {
+      void handleSend(externalPromptRequest.text);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalPromptRequest?.id]);
 
   if (!isOpen) {
     return null;
@@ -112,7 +151,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const refreshConversations = async (authToken: string) => {
     try {
       const list = await chatApi.listConversations(authToken);
-      setConversations(list);
+      onConversationsRefresh?.(list);
     } catch {
       // Non-blocking refresh
     }
@@ -129,7 +168,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     if (!content || isLoading) return;
 
     if (!token) {
-      setErrorBanner("Please sign in to use the AI Assistant.");
+      setErrorBanner("Please sign in to use the Road Rescue AI Assistant.");
       onRequireLogin();
       return;
     }
@@ -165,7 +204,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     };
 
     setMessages((prev) => [...prev, tempUserMsg, tempAssistantMsg]);
-    setMobileView("chat");
     setIsLoading(true);
 
     const controller = new AbortController();
@@ -179,6 +217,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         targetConversationId,
         {
           onMeta: (meta) => {
+            loadedConvoRef.current = meta.conversation_id;
             setActiveConversationId(meta.conversation_id);
             setMessages((prev) =>
               prev.map((m) => {
@@ -276,9 +315,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     }
   };
 
-  const handleAttachmentSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
+  const handleFileSelected = async (file: File | null) => {
     if (!file) return;
 
     const lower = file.name.toLowerCase();
@@ -317,94 +354,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       );
     } finally {
       setIsUploadingDoc(false);
-    }
-  };
-
-  const handleNewConversation = () => {
-    setActiveConversationId(null);
-    setMessages([]);
-    setErrorBanner(null);
-    setUploadNotice(null);
-    setLastFailedPrompt(null);
-    setMobileView("chat");
-    inputRef.current?.focus();
-  };
-
-  const handleClearConversation = async () => {
-    if (token && activeConversationId) {
-      try {
-        await chatApi.deleteConversation(token, activeConversationId);
-        await refreshConversations(token);
-      } catch (err) {
-        if (err instanceof ApiError) {
-          setErrorBanner(err.message);
-          return;
-        }
-      }
-    }
-    handleNewConversation();
-  };
-
-  const handleSelectConversation = async (conversationId: string) => {
-    if (!token) return;
-    setErrorBanner(null);
-    setUploadNotice(null);
-    try {
-      const detail = await chatApi.getConversation(token, conversationId);
-      setActiveConversationId(detail.id);
-      setMessages(
-        detail.messages.map((m) => ({
-          ...m,
-          clientStatus: m.role === "user" ? "sent" : undefined,
-        }))
-      );
-      setUnreadConversationIds((prev) => {
-        if (!prev.has(conversationId)) return prev;
-        const next = new Set(prev);
-        next.delete(conversationId);
-        return next;
-      });
-      setMobileView("chat");
-    } catch (err) {
-      setErrorBanner(
-        err instanceof ApiError ? err.message : "Failed to load conversation."
-      );
-    }
-  };
-
-  const handleRenameConversation = async (
-    conversationId: string,
-    newTitle: string
-  ) => {
-    if (!token) return;
-    try {
-      const updated = await chatApi.renameConversation(
-        token,
-        conversationId,
-        newTitle
-      );
-      setConversations((prev) =>
-        prev.map((c) => (c.id === conversationId ? updated : c))
-      );
-    } catch (err) {
-      setErrorBanner(
-        err instanceof ApiError ? err.message : "Unable to rename conversation."
-      );
-    }
-  };
-
-  const handleDeleteConversation = async (conversationId: string) => {
-    if (!token) return;
-    try {
-      await chatApi.deleteConversation(token, conversationId);
-      if (activeConversationId === conversationId) {
-        handleNewConversation();
-      }
-      await refreshConversations(token);
-    } catch (err) {
-      setErrorBanner(
-        err instanceof ApiError ? err.message : "Unable to delete conversation."
-      );
     }
   };
 
@@ -453,162 +402,93 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
-
-  const activeTitle =
-    conversations.find((c) => c.id === activeConversationId)?.title ||
-    "Aegis AI Assistant";
+  const userInitials = user?.full_name
+    ? user.full_name
+        .split(" ")
+        .map((p) => p[0])
+        .slice(0, 2)
+        .join("")
+        .toUpperCase()
+    : "JD";
 
   return (
-    <section
-      className={`wa-shell ${mobileView === "list" ? "wa-mobile-list" : "wa-mobile-chat"}`}
-      role="dialog"
-      aria-label="AI Assistant panel"
-      aria-modal="false"
-    >
-      <ChatSidebar
-        user={user}
-        conversations={conversations}
-        activeConversationId={activeConversationId}
-        unreadConversationIds={unreadConversationIds}
-        onSelectConversation={handleSelectConversation}
-        onRenameConversation={handleRenameConversation}
-        onDeleteConversation={handleDeleteConversation}
-        onNewConversation={handleNewConversation}
-      />
+    <section className="rr-chat-workspace" aria-label="Road Rescue Chat Workspace">
+      <div className="rr-messages-scroll" role="log" aria-live="polite">
+        <div className="rr-workspace-inner">
+          <WelcomeBanner userName={user?.full_name} />
 
-      <div className="wa-main">
-        <ChatHeader
-          title={activeTitle}
-          status={status}
-          isTyping={isLoading}
-          showBackButton={true}
-          onBackToList={() => setMobileView("list")}
-          onNewConversation={handleNewConversation}
-          onClearConversation={handleClearConversation}
-          canClear={messages.length > 0 || activeConversationId !== null}
-          onClose={onClose}
-        />
+          <div className="rr-quick-section">
+            <h3 className="rr-section-label">⚡ Quick Questions</h3>
+            <QuickQuestionButtons
+              onSelectPrompt={(q) => void handleSend(q)}
+              disabled={isLoading}
+            />
+          </div>
 
-        <div className="wa-messages-area" role="log" aria-live="polite">
-          {messages.length === 0 && !isLoading ? (
-            <WelcomeScreen onSelectPrompt={(q) => handleSend(q)} disabled={isLoading} />
-          ) : (
-            messages
-              .filter((msg) => !(msg.status === "streaming" && !msg.content))
-              .map((msg) => (
-                <MessageBubble
-                  key={msg.id}
-                  message={msg}
-                  allowedRouteKeys={allowedRouteKeys}
-                  onNavigate={onNavigate}
-                  onFeedback={handleFeedback}
-                  onConfirmAction={handleConfirmAction}
-                  confirmingActionId={confirmingActionId}
-                />
-              ))
-          )}
-
-          {isLoading && (
-            <div className="wa-typing-bubble" aria-label="Assistant is responding">
-              <span className="chat-typing-dots">
-                <span />
-                <span />
-                <span />
-              </span>
-              <span>AI Assistant is typing...</span>
+          {messages.length > 0 && (
+            <div className="rr-messages-list">
+              {messages
+                .filter((msg) => !(msg.status === "streaming" && !msg.content))
+                .map((msg) => (
+                  <MessageBubble
+                    key={msg.id}
+                    message={msg}
+                    userInitials={userInitials}
+                    allowedRouteKeys={allowedRouteKeys}
+                    showTimestamp={showTimestamps}
+                    onNavigate={onNavigate}
+                    onFeedback={handleFeedback}
+                    onConfirmAction={handleConfirmAction}
+                    onQuickPrompt={(q) => void handleSend(q)}
+                    confirmingActionId={confirmingActionId}
+                  />
+                ))}
             </div>
           )}
 
-          {uploadNotice && (
-            <div className="wa-notice-banner" role="status">
-              {uploadNotice}
-            </div>
-          )}
+          {isLoading && <LoadingIndicator onStop={handleStopGeneration} />}
 
-          {errorBanner && (
-            <div className="chat-error-banner" role="alert">
-              <span>{errorBanner}</span>
-              {lastFailedPrompt && (
-                <button
-                  type="button"
-                  className="chat-retry-btn"
-                  onClick={() => handleSend(lastFailedPrompt)}
-                >
-                  Retry
-                </button>
-              )}
-            </div>
-          )}
           <div ref={listEndRef} />
         </div>
+      </div>
 
-        <form
-          className="wa-composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSend();
-          }}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.docx"
-            className="wa-hidden-file"
-            onChange={handleAttachmentSelected}
-            aria-label="Attach PDF or DOCX document"
-          />
+      {uploadNotice && (
+        <div className="rr-notice-banner" role="status">
+          <span>{uploadNotice}</span>
           <button
             type="button"
-            className="wa-attach-btn"
-            disabled={isUploadingDoc || isLoading}
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Attach PDF or DOCX"
-            title="Attach approved PDF or DOCX"
+            className="rr-btn-ghost"
+            onClick={() => setUploadNotice(null)}
+            aria-label="Dismiss notice"
           >
-            {isUploadingDoc ? "..." : "📎"}
+            ×
           </button>
+        </div>
+      )}
 
-          <textarea
-            ref={inputRef}
-            className="wa-input"
-            rows={1}
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              token ? "Type a message..." : "Sign in to start chatting..."
-            }
-            aria-label="Message input"
-            maxLength={8000}
-          />
+      {errorBanner && (
+        <ErrorState
+          message={errorBanner}
+          onRetry={
+            lastFailedPrompt ? () => void handleSend(lastFailedPrompt) : undefined
+          }
+          onDismiss={() => setErrorBanner(null)}
+        />
+      )}
 
-          {isLoading ? (
-            <button
-              type="button"
-              className="wa-stop-btn"
-              onClick={handleStopGeneration}
-              aria-label="Stop generation"
-            >
-              Stop
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="wa-send-btn"
-              disabled={!inputValue.trim()}
-              aria-label="Send message"
-            >
-              Send
-            </button>
-          )}
-        </form>
-      </div>
+      <ChatComposer
+        inputValue={inputValue}
+        onChangeInput={setInputValue}
+        onSend={() => void handleSend()}
+        onStop={handleStopGeneration}
+        onAttachClick={() => fileInputRef.current?.click()}
+        onFileSelected={(file) => void handleFileSelected(file)}
+        isLoading={isLoading}
+        isUploadingDoc={isUploadingDoc}
+        enterToSend={enterToSend}
+        inputRef={inputRef}
+        fileInputRef={fileInputRef}
+      />
     </section>
   );
 };

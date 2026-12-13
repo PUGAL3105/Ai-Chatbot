@@ -1,3 +1,5 @@
+export type AppView = "chat_home" | "chat_history" | "settings" | "about";
+
 export type RouteKey =
   | "dashboard"
   | "my_requests"

@@ -1,19 +1,63 @@
 import React, { useEffect, useState } from "react";
-import { AskAiLauncher } from "./components/chat/AskAiLauncher";
 import { ChatPanel } from "./components/chat/ChatPanel";
-import { HostAppShell } from "./components/host/HostAppShell";
+import { AppSidebar } from "./components/rescue/AppSidebar";
+import { AssistantInfoPanel } from "./components/rescue/AssistantInfoPanel";
+import { ChatHistoryPanel } from "./components/rescue/ChatHistoryPanel";
+import {
+  AboutPanel,
+  type ChatPreferences,
+  SettingsPanel,
+} from "./components/rescue/SettingsAboutPanels";
+import { TopNavbar } from "./components/rescue/TopNavbar";
 import { ApiError, chatApi } from "./services/chatApi";
-import type { RouteKey, UserProfile } from "./types/chat";
+import type {
+  AppView,
+  ChatStatusResponse,
+  ConversationSummary,
+  RouteKey,
+  UserProfile,
+} from "./types/chat";
 
 const TOKEN_STORAGE_KEY = "app_chatbot_jwt";
+const PREFS_STORAGE_KEY = "rr_chat_preferences";
+
+const DEFAULT_PREFS: ChatPreferences = {
+  theme: "light",
+  enterToSend: true,
+  showTimestamps: true,
+};
 
 export function App(): React.ReactElement {
   const [token, setToken] = useState<string | null>(() =>
     localStorage.getItem(TOKEN_STORAGE_KEY)
   );
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [activeRoute, setActiveRoute] = useState<RouteKey>("dashboard");
-  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [activeView, setActiveView] = useState<AppView>("chat_home");
+  const [statusInfo, setStatusInfo] = useState<ChatStatusResponse | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(
+    null
+  );
+  const [externalPromptRequest, setExternalPromptRequest] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
+
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1120 : true
+  );
+  const [preferences, setPreferences] = useState<ChatPreferences>(() => {
+    try {
+      const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+      if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
+    } catch {
+      // ignore invalid stored prefs
+    }
+    return DEFAULT_PREFS;
+  });
+
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [email, setEmail] = useState("user@example.com");
   const [password, setPassword] = useState("DemoPass123!");
@@ -21,8 +65,24 @@ export function App(): React.ReactElement {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   useEffect(() => {
+    chatApi
+      .getStatus()
+      .then(setStatusInfo)
+      .catch(() =>
+        setStatusInfo({
+          status: "offline",
+          provider_configured: false,
+          rag_enabled: false,
+          allowed_routes: [],
+        })
+      );
+  }, []);
+
+  useEffect(() => {
     if (!token) {
       setUser(null);
+      setConversations([]);
+      setActiveConversationId(null);
       return;
     }
     chatApi
@@ -33,7 +93,22 @@ export function App(): React.ReactElement {
         setToken(null);
         setUser(null);
       });
+    chatApi
+      .listConversations(token)
+      .then(setConversations)
+      .catch(() => {
+        // Non-blocking
+      });
   }, [token]);
+
+  const handleUpdatePreferences = (next: ChatPreferences) => {
+    setPreferences(next);
+    try {
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,31 +131,129 @@ export function App(): React.ReactElement {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     setToken(null);
     setUser(null);
+    setConversations([]);
+    setActiveConversationId(null);
+  };
+
+  const handleNewChat = () => {
+    setActiveConversationId(null);
+    setActiveView("chat_home");
+  };
+
+  const handleContactSupport = () => {
+    setActiveConversationId(null);
+    setActiveView("chat_home");
+    setExternalPromptRequest({
+      id: Date.now(),
+      text: "I need to contact support about an issue. Can you help me create a support ticket?",
+    });
+  };
+
+  const handleNavigateRoute = (routeKey: RouteKey) => {
+    if (routeKey === "settings") {
+      setActiveView("settings");
+    } else if (routeKey === "help_center") {
+      setActiveView("about");
+    } else {
+      setActiveView("chat_home");
+    }
+  };
+
+  const handleRenameConversation = async (id: string, title: string) => {
+    if (!token) return;
+    const updated = await chatApi.renameConversation(token, id, title);
+    setConversations((prev) => prev.map((c) => (c.id === id ? updated : c)));
+  };
+
+  const handleDeleteConversation = async (id: string) => {
+    if (!token) return;
+    await chatApi.deleteConversation(token, id);
+    if (activeConversationId === id) {
+      setActiveConversationId(null);
+    }
+    const refreshed = await chatApi.listConversations(token);
+    setConversations(refreshed);
   };
 
   return (
-    <div className={`app-layout ${isChatOpen ? "chat-open" : ""}`}>
-      <HostAppShell
-        activeRoute={activeRoute}
-        onSelectRoute={setActiveRoute}
-        user={user}
-        token={token}
-        onOpenLogin={() => setShowLoginModal(true)}
-        onLogout={handleLogout}
+    <div
+      className={`rr-app-shell theme-${preferences.theme} ${
+        isSidebarCollapsed ? "sidebar-collapsed" : ""
+      }`}
+    >
+      <AppSidebar
+        activeView={activeView}
+        onSelectView={setActiveView}
+        onContactSupport={handleContactSupport}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
+        isMobileOpen={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
 
-      <AskAiLauncher isOpen={isChatOpen} onClick={() => setIsChatOpen(true)} />
+      <div className="rr-center-column">
+        <TopNavbar
+          status={statusInfo?.status ?? "online"}
+          user={user}
+          onOpenMobileMenu={() => setIsMobileSidebarOpen(true)}
+          onToggleInfoPanel={() => setIsInfoPanelOpen((prev) => !prev)}
+          isInfoPanelOpen={isInfoPanelOpen}
+          onOpenLogin={() => setShowLoginModal(true)}
+          onLogout={handleLogout}
+          onNewChat={handleNewChat}
+        />
 
-      <ChatPanel
-        token={token}
-        user={user}
-        isOpen={isChatOpen}
-        onClose={() => setIsChatOpen(false)}
-        onNavigate={(routeKey) => {
-          setActiveRoute(routeKey);
-          setIsChatOpen(false);
-        }}
-        onRequireLogin={() => setShowLoginModal(true)}
+        <main className="rr-workspace-body">
+          {activeView === "chat_home" && (
+            <ChatPanel
+              token={token}
+              user={user}
+              isOpen={true}
+              enterToSend={preferences.enterToSend}
+              showTimestamps={preferences.showTimestamps}
+              activeConversationId={activeConversationId}
+              onActiveConversationChange={setActiveConversationId}
+              onConversationsRefresh={setConversations}
+              externalPromptRequest={externalPromptRequest}
+              onNavigate={handleNavigateRoute}
+              onRequireLogin={() => setShowLoginModal(true)}
+            />
+          )}
+
+          {activeView === "chat_history" && (
+            <ChatHistoryPanel
+              conversations={conversations}
+              activeConversationId={activeConversationId}
+              isAuthenticated={Boolean(token)}
+              onSelectConversation={(id) => {
+                setActiveConversationId(id);
+                setActiveView("chat_home");
+              }}
+              onNewChat={handleNewChat}
+              onRenameConversation={handleRenameConversation}
+              onDeleteConversation={handleDeleteConversation}
+              onRequireLogin={() => setShowLoginModal(true)}
+            />
+          )}
+
+          {activeView === "settings" && (
+            <SettingsPanel
+              token={token}
+              user={user}
+              statusInfo={statusInfo}
+              preferences={preferences}
+              onUpdatePreferences={handleUpdatePreferences}
+              onRequireLogin={() => setShowLoginModal(true)}
+            />
+          )}
+
+          {activeView === "about" && <AboutPanel />}
+        </main>
+      </div>
+
+      <AssistantInfoPanel
+        isOpen={isInfoPanelOpen}
+        onClose={() => setIsInfoPanelOpen(false)}
       />
 
       {showLoginModal && (
@@ -92,7 +265,7 @@ export function App(): React.ReactElement {
         >
           <div className="modal-card">
             <div className="modal-header">
-              <h2>Sign in to Application</h2>
+              <h2>Sign in to Road Rescue AI</h2>
               <button
                 type="button"
                 className="modal-close"
@@ -103,8 +276,9 @@ export function App(): React.ReactElement {
               </button>
             </div>
             <p className="modal-hint">
-              Demo accounts: <code>user@example.com</code> / <code>DemoPass123!</code> or{" "}
-              <code>admin@example.com</code> / <code>AdminPass123!</code>
+              Demo accounts: <code>user@example.com</code> /{" "}
+              <code>DemoPass123!</code> or <code>admin@example.com</code> /{" "}
+              <code>AdminPass123!</code>
             </p>
             <form onSubmit={handleLogin} className="modal-form">
               <label>
@@ -128,7 +302,7 @@ export function App(): React.ReactElement {
               {loginError && <p className="modal-error">{loginError}</p>}
               <button
                 type="submit"
-                className="host-primary-btn"
+                className="rr-btn-primary rr-full-width"
                 disabled={isLoggingIn}
               >
                 {isLoggingIn ? "Signing in..." : "Sign in"}
