@@ -199,46 +199,77 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
 export const AboutPanel: React.FC = () => (
   <section className="rr-page-panel" aria-label="About Road Rescue AI Assistant">
-    <div className="rr-page-header">
+    <div className="rr-page-header rr-about-hero">
       <div>
         <h2>About Road Rescue AI Assistant</h2>
         <p>
-          Standalone AI roadside support workspace designed for grounded answers,
-          citation transparency, and future Road Rescue integration.
+          Your intelligent roadside assistance companion, ready to help you
+          understand vehicle problems and find the right support when you need
+          it.
         </p>
       </div>
     </div>
 
-    <div className="rr-settings-grid">
-      <div className="rr-card">
-        <h3>Assistant Capabilities</h3>
-        <ul className="rr-bullet-list">
-          <li>Real-time SSE streaming responses via LiteLLM &amp; Gemini.</li>
-          <li>Permission-filtered RAG retrieval with document page citations.</li>
-          <li>Persistent multi-turn conversation history per user account.</li>
-          <li>Explicit user confirmation before executing support actions.</li>
-        </ul>
-      </div>
+    <div className="rr-about-grid">
+      <article className="rr-card rr-about-card">
+        <div className="rr-about-icon" aria-hidden="true">
+          🚗
+        </div>
+        <h3>What We Do</h3>
+        <p>
+          Help users understand vehicle issues, roadside problems and possible
+          solutions through conversational assistance.
+        </p>
+      </article>
 
-      <div className="rr-card">
-        <h3>Technology Stack</h3>
-        <ul className="rr-bullet-list">
-          <li>Frontend: React 18, TypeScript, Vite</li>
-          <li>Backend: FastAPI, SQLAlchemy (Async), Alembic</li>
-          <li>AI &amp; RAG: LiteLLM, FastEmbed (BAAI/bge-small-en-v1.5), pgvector</li>
-          <li>Infrastructure: PostgreSQL 16, Redis 7, Docker &amp; Nginx</li>
-        </ul>
-      </div>
+      <article className="rr-card rr-about-card">
+        <div className="rr-about-icon" aria-hidden="true">
+          🧭
+        </div>
+        <h3>How We Help</h3>
+        <p>
+          Provide clear guidance, answer questions and help users identify
+          appropriate roadside support.
+        </p>
+      </article>
 
-      <div className="rr-card">
-        <h3>Privacy &amp; Security</h3>
-        <ul className="rr-bullet-list">
-          <li>JWT authentication and role-based document access controls.</li>
-          <li>Conversation ownership isolation between users.</li>
-          <li>Server-side secret management with automated log redaction.</li>
-          <li>Bounded uploads and sanitized Markdown rendering.</li>
-        </ul>
-      </div>
+      <article className="rr-card rr-about-card">
+        <div className="rr-about-icon" aria-hidden="true">
+          📘
+        </div>
+        <h3>Reliable Information</h3>
+        <p>
+          Provide answers based on available approved information and show
+          supporting references when available.
+        </p>
+      </article>
+
+      <article className="rr-card rr-about-card">
+        <div className="rr-about-icon" aria-hidden="true">
+          💬
+        </div>
+        <h3>User First</h3>
+        <p>
+          Make roadside assistance information easier to understand through
+          simple, friendly conversations.
+        </p>
+      </article>
     </div>
+
+    <article className="rr-card rr-about-purpose rr-mt-16">
+      <div className="rr-about-purpose-row">
+        <div className="rr-about-icon purpose" aria-hidden="true">
+          🛡️
+        </div>
+        <div>
+          <h3>Our Purpose</h3>
+          <p>
+            To make roadside assistance information accessible, understandable
+            and convenient, helping drivers make informed decisions when
+            unexpected vehicle problems occur.
+          </p>
+        </div>
+      </div>
+    </article>
   </section>
 );

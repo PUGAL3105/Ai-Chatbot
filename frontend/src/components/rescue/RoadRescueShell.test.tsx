@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AppSidebar } from "./AppSidebar";
 import { AssistantInfoPanel } from "./AssistantInfoPanel";
@@ -134,9 +134,19 @@ describe("Road Rescue UI Shell Components", () => {
 
     expect(screen.getByText("General & Theme Preference")).toBeInTheDocument();
     expect(screen.getByText("Yes (Backend)")).toBeInTheDocument();
+    const aboutRegion = screen.getByRole("region", {
+      name: "About Road Rescue AI Assistant",
+    });
+    expect(aboutRegion).toBeInTheDocument();
+    expect(within(aboutRegion).getByText("What We Do")).toBeInTheDocument();
+    expect(within(aboutRegion).getByText("How We Help")).toBeInTheDocument();
+    expect(within(aboutRegion).getByText("Reliable Information")).toBeInTheDocument();
+    expect(within(aboutRegion).getByText("User First")).toBeInTheDocument();
+    expect(within(aboutRegion).getByText("Our Purpose")).toBeInTheDocument();
+    expect(within(aboutRegion).queryByText(/Technology Stack/i)).not.toBeInTheDocument();
     expect(
-      screen.getByText("About Road Rescue AI Assistant")
-    ).toBeInTheDocument();
+      within(aboutRegion).queryByText(/FastAPI|pgvector|LiteLLM|Docker|Redis|JWT/i)
+    ).not.toBeInTheDocument();
   });
 
   it("renders BookingStatusCard lifecycle states, long text, and empty fallback", () => {
