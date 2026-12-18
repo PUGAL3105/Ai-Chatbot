@@ -49,6 +49,8 @@ class ChatResponse(BaseModel):
     sources: list[SourceReference] = Field(default_factory=list)
     suggested_navigation: NavigationAction | None = None
     pending_action: PendingAction | None = None
+    booking_data: dict[str, Any] | None = None
+    agent_steps: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class MessageOut(BaseModel):

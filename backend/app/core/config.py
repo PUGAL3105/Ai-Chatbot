@@ -68,6 +68,13 @@ class Settings(BaseSettings):
     max_request_body_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
     conversation_context_messages: int = Field(default=10, ge=2, le=50)
 
+    # Agentic Orchestration & Redis Short-Term Memory
+    agent_max_iterations: int = Field(default=6, ge=1, le=12)
+    agent_execution_timeout_seconds: int = Field(default=60, ge=10, le=180)
+    agent_memory_max_messages: int = Field(default=20, ge=4, le=50)
+    agent_session_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
+    agent_pending_action_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+
     @field_validator("ai_model")
     @classmethod
     def validate_ai_model_format(cls, value: str) -> str:

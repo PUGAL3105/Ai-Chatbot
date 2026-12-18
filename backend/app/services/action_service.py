@@ -20,7 +20,11 @@ SUPPORTED_ACTIONS: dict[str, dict[str, str]] = {
     "create_support_ticket": {
         "permission": "create_ticket",
         "title": "Create support ticket",
-    }
+    },
+    "cancel_roadside_booking": {
+        "permission": "chat:use",
+        "title": "Cancel roadside booking",
+    },
 }
 
 
@@ -81,7 +85,10 @@ class ActionService:
             summary = "Assistance requested from chat assistant"
         category = str(proposed_action.get("category", "general")).strip()[:64] or "general"
 
-        payload = {"summary": summary, "category": category}
+        payload: dict[str, Any] = {"summary": summary, "category": category}
+        if action_type == "cancel_roadside_booking":
+            payload["booking_code"] = str(proposed_action.get("booking_code", "")).strip()
+            payload["reason"] = str(proposed_action.get("reason", "")).strip()[:300]
         record = await self.convo_repo.create_action_record(
             conversation_id=conversation_id,
             message_id=message_id,
@@ -153,6 +160,36 @@ class ActionService:
             )
 
         # Execute validated application action through backend service
+        if record.action_type == "cancel_roadside_booking":
+            from app.services.road_rescue_service import RoadRescueService
+
+            rescue = RoadRescueService(self.convo_repo.session, self.audit_repo)
+            booking_code = str(record.payload.get("booking_code", "")).strip()
+            reason = record.payload.get("reason")
+            cancelled = await rescue.cancel_booking(
+                current_user, booking_code=booking_code, reason=reason
+            )
+            record.status = "executed"
+            record.result = cancelled
+            await self.audit_repo.record(
+                event_type="action_executed",
+                resource_type="action",
+                resource_id=str(record.id),
+                outcome="executed",
+                user_id=current_user.id,
+                metadata={
+                    "action_type": record.action_type,
+                    "booking_code": booking_code,
+                },
+            )
+            return ActionConfirmResponse(
+                success=True,
+                action_id=record.id,
+                status="executed",
+                message=f"Booking #{cancelled['booking_code']} has been cancelled.",
+                result=cancelled,
+            )
+
         ticket_ref = f"SUP-{str(record.id)[:8].upper()}"
         record.status = "executed"
         record.result = {

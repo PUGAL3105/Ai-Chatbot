@@ -244,6 +244,58 @@ describe("ChatPanel", () => {
     });
   });
 
+  it("renders live SSE agent progress steps and real BookingStatusCard from done.booking_data", async () => {
+    vi.mocked(chatApi.sendMessageStream).mockImplementation(
+      async (_token, _message, _convoId, callbacks) => {
+        callbacks.onMeta?.({ conversation_id: "convo-agent", sources: [] });
+        callbacks.onAgentEvent?.("tool.started", {
+          event: "tool.started",
+          detail: "Creating roadside assistance booking",
+        });
+        callbacks.onAgentEvent?.("tool.completed", {
+          event: "tool.completed",
+          detail: "Completed: Creating roadside assistance booking",
+        });
+        callbacks.onDelta?.("Your battery assistance booking is confirmed.");
+        callbacks.onDone?.({
+          message_id: "msg-agent",
+          suggested_navigation: null,
+          pending_action: null,
+          booking_data: {
+            booking_code: "RR-LIVE-900",
+            service_type: "Battery Assistance",
+            location: "123 Main Street, Coimbatore",
+            status: "in_progress",
+            eta_text: "15 min",
+          },
+        });
+      }
+    );
+
+    render(
+      <ChatPanel
+        token="jwt-token"
+        isOpen={true}
+        onClose={vi.fn()}
+        onNavigate={vi.fn()}
+        onRequireLogin={vi.fn()}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText("Message input"), {
+      target: { value: "Arrange battery assistance" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Booking #RR-LIVE-900")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText("Completed: Creating roadside assistance booking")
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Demo Preview")).not.toBeInTheDocument();
+  });
+
   it("enforces admin permission on PDF/DOCX attachments and allows admin upload", async () => {
     vi.mocked(chatApi.ingestDocument).mockResolvedValue({
       success: true,

@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ApiError, chatApi } from "../../services/chatApi";
-import type { ChatStatusResponse, UserProfile } from "../../types/chat";
+import type { ChatStatusResponse, SystemPromptConfig, UserProfile } from "../../types/chat";
 import { AdminDocumentManager } from "../host/AdminDocumentManager";
 
 export interface ChatPreferences {
@@ -32,6 +32,42 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [docRefreshKey, setDocRefreshKey] = useState(0);
+  const [promptCfg, setPromptCfg] = useState<SystemPromptConfig | null>(null);
+  const [promptSaveMsg, setPromptSaveMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token || !isAdmin) return;
+    chatApi
+      .getAgentPrompt(token)
+      .then(setPromptCfg)
+      .catch(() => {
+        // Non-blocking
+      });
+  }, [token, isAdmin]);
+
+  const handleSavePrompt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !promptCfg) return;
+    setPromptSaveMsg("Saving system prompt...");
+    try {
+      const updated = await chatApi.updateAgentPrompt(token, {
+        name: promptCfg.name,
+        identity: promptCfg.identity,
+        personality: promptCfg.personality,
+        capabilities: promptCfg.capabilities,
+        execution_policy: promptCfg.execution_policy,
+        security_policy: promptCfg.security_policy,
+        response_format: promptCfg.response_format,
+        max_iterations: promptCfg.max_iterations,
+      });
+      setPromptCfg(updated);
+      setPromptSaveMsg(`Saved System Prompt v${updated.version}.`);
+    } catch (err) {
+      setPromptSaveMsg(
+        err instanceof ApiError ? err.message : "Failed to save system prompt."
+      );
+    }
+  };
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,6 +229,58 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </>
         )}
       </div>
+
+      {token && isAdmin && promptCfg && (
+        <div className="rr-card rr-mt-16">
+          <h3>Agent System Prompt Configuration (v{promptCfg.version})</h3>
+          <p className="rr-muted-note">
+            Centralized, versioned prompt configuration for autonomous Road Rescue tool execution.
+          </p>
+          <form onSubmit={handleSavePrompt} className="modal-form">
+            <label>
+              Assistant Identity
+              <textarea
+                rows={2}
+                value={promptCfg.identity}
+                onChange={(e) =>
+                  setPromptCfg({ ...promptCfg, identity: e.target.value })
+                }
+                required
+              />
+            </label>
+            <label>
+              Execution Policy
+              <textarea
+                rows={3}
+                value={promptCfg.execution_policy}
+                onChange={(e) =>
+                  setPromptCfg({ ...promptCfg, execution_policy: e.target.value })
+                }
+                required
+              />
+            </label>
+            <label>
+              Max Iterations (1–12)
+              <input
+                type="number"
+                min={1}
+                max={12}
+                value={promptCfg.max_iterations}
+                onChange={(e) =>
+                  setPromptCfg({
+                    ...promptCfg,
+                    max_iterations: Number(e.target.value) || 6,
+                  })
+                }
+              />
+            </label>
+            <button type="submit" className="rr-btn-primary">
+              Save Prompt Version
+            </button>
+            {promptSaveMsg && <p className="rr-muted-note">{promptSaveMsg}</p>}
+          </form>
+        </div>
+      )}
     </section>
   );
 };

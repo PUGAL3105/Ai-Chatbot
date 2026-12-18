@@ -27,6 +27,7 @@ from app.schemas.chat import (
     SourceReference,
 )
 from app.services.action_service import ActionService
+from app.services.agent_orchestrator import AgentOrchestrator, is_agentic_command
 from app.services.ai_service import AIService
 from app.services.prompt_service import (
     PromptService,
@@ -256,11 +257,82 @@ class ConversationService:
         )
 
         directive_filter = StreamingDirectiveFilter()
-        stream_iter = self.ai_service.stream_response(prepared.llm_messages)
+        stream_iter = None
         was_cancelled = False
         await metrics.sse_started()
 
         try:
+            if hasattr(self.ai_service, "generate_agent_step") and is_agentic_command(
+                user_question
+            ):
+                orchestrator = AgentOrchestrator(
+                    session=session,
+                    ai_service=self.ai_service,
+                    audit_repo=self.audit_repo,
+                    action_service=self.action_service,
+                    settings=self.settings,
+                )
+                rag_context = ""
+                if prepared.sources and prepared.llm_messages:
+                    rag_context = prepared.llm_messages[-1].get("content", "")
+                agent_result: dict | None = None
+                async for ev_name, ev_payload in orchestrator.stream_execute(
+                    command=user_question,
+                    current_user=current_user,
+                    session_id=str(conversation.id),
+                    rag_context=rag_context,
+                ):
+                    if await is_disconnected():
+                        was_cancelled = True
+                        assistant_msg.content = "(Response cancelled before completion.)"
+                        assistant_msg.status = "cancelled"
+                        await session.commit()
+                        return
+                    if ev_name == "agent.result":
+                        agent_result = ev_payload
+                    else:
+                        yield format_sse_event(ev_name, ev_payload)
+
+                if agent_result is None or not agent_result.get("answer", "").strip():
+                    raise AIServiceUnavailableError("The assistant returned an empty response.")
+
+                answer_text = agent_result["answer"]
+                yield format_sse_event("delta", {"delta": answer_text})
+
+                assistant_msg.content = answer_text
+                assistant_msg.status = "completed"
+                pending_action = await self.action_service.stage_proposed_action(
+                    proposed_action=agent_result.get("pending_action_spec"),
+                    conversation_id=conversation.id,
+                    message_id=assistant_msg.id,
+                    current_user=current_user,
+                )
+                await self.audit_repo.record(
+                    event_type="chat_agent_completed",
+                    resource_type="conversation",
+                    resource_id=str(conversation.id),
+                    outcome="success",
+                    user_id=current_user.id,
+                    metadata={"tool_calls": agent_result.get("tool_calls_count", 0)},
+                )
+                await session.commit()
+
+                yield format_sse_event(
+                    "done",
+                    {
+                        "message_id": str(assistant_msg.id),
+                        "suggested_navigation": None,
+                        "pending_action": (
+                            pending_action.model_dump(mode="json")
+                            if pending_action is not None
+                            else None
+                        ),
+                        "booking_data": agent_result.get("booking_data"),
+                    },
+                )
+                return
+
+            stream_iter = self.ai_service.stream_response(prepared.llm_messages)
             async for raw_chunk in stream_iter:
                 if await is_disconnected():
                     was_cancelled = True
@@ -388,12 +460,13 @@ class ConversationService:
 
         finally:
             await metrics.sse_finished(cancelled=was_cancelled)
-            aclose = getattr(stream_iter, "aclose", None)
-            if callable(aclose):
-                try:
-                    await aclose()
-                except Exception:
-                    pass
+            if stream_iter is not None:
+                aclose = getattr(stream_iter, "aclose", None)
+                if callable(aclose):
+                    try:
+                        await aclose()
+                    except Exception:
+                        pass
 
     async def list_conversations(
         self, current_user: AuthenticatedUser

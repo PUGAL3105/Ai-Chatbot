@@ -49,7 +49,9 @@ export const AssistantMessage: React.FC<AssistantMessageProps> = ({
   const nav = message.suggested_navigation;
   const canNavigate = nav && allowedRouteKeys.has(nav.route_key);
   const timeText = formatMessageTime(message.created_at);
+  const liveBooking = message.bookingData;
   const showBookingPreviewCard =
+    !liveBooking &&
     message.status === "completed" &&
     /booking/i.test(message.content) &&
     onQuickPrompt !== undefined;
@@ -61,7 +63,38 @@ export const AssistantMessage: React.FC<AssistantMessageProps> = ({
       </div>
       <div className="rr-assistant-stack">
         <div className="rr-bubble assistant">
+          {message.agentSteps && message.agentSteps.length > 0 && (
+            <div className="rr-agent-steps" aria-label="Executed agent steps">
+              {message.agentSteps.map((step, idx) => (
+                <div
+                  key={`${step.event}-${idx}`}
+                  className={`rr-agent-step-chip ${
+                    step.event.includes("failed") ? "failed" : "done"
+                  }`}
+                >
+                  <span aria-hidden="true">
+                    {step.event.includes("failed") ? "!" : "✓"}
+                  </span>
+                  <span>{step.detail}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           <SafeMarkdownText content={message.content} />
+
+          {liveBooking && (
+            <BookingStatusCard
+              bookingCode={liveBooking.booking_code}
+              status={liveBooking.status}
+              serviceType={liveBooking.service_type}
+              location={liveBooking.location}
+              etaText={liveBooking.eta_text || undefined}
+              isDemo={false}
+              timestamp={showTimestamp ? timeText : undefined}
+              onActionClick={onQuickPrompt}
+            />
+          )}
 
           {showBookingPreviewCard && (
             <BookingStatusCard

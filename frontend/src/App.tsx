@@ -46,8 +46,18 @@ export function App(): React.ReactElement {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1120 : true
+    typeof window !== "undefined" ? window.innerWidth > 1120 : true
   );
+
+  useEffect(() => {
+    const handleResize = () => {
+      if (window.innerWidth <= 1120) {
+        setIsInfoPanelOpen(false);
+      }
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
   const [preferences, setPreferences] = useState<ChatPreferences>(() => {
     try {
       const raw = localStorage.getItem(PREFS_STORAGE_KEY);
@@ -85,20 +95,30 @@ export function App(): React.ReactElement {
       setActiveConversationId(null);
       return;
     }
+    let cancelled = false;
     chatApi
       .getMe(token)
-      .then(setUser)
+      .then((profile) => {
+        if (cancelled) return;
+        setUser(profile);
+        return chatApi
+          .listConversations(token)
+          .then((convos) => {
+            if (!cancelled) setConversations(convos);
+          })
+          .catch(() => {
+            // Non-blocking
+          });
+      })
       .catch(() => {
+        if (cancelled) return;
         localStorage.removeItem(TOKEN_STORAGE_KEY);
         setToken(null);
         setUser(null);
       });
-    chatApi
-      .listConversations(token)
-      .then(setConversations)
-      .catch(() => {
-        // Non-blocking
-      });
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   const handleUpdatePreferences = (next: ChatPreferences) => {

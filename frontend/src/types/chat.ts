@@ -47,6 +47,43 @@ export interface PendingAction {
   status: "pending" | "executed" | "cancelled" | "failed";
 }
 
+export interface AgentStepEvent {
+  event: string;
+  detail: string;
+  ts?: number;
+}
+
+export interface BookingData {
+  booking_id?: string;
+  booking_code: string;
+  service_type: string;
+  location: string;
+  status: "pending" | "in_progress" | "completed" | "cancelled" | "failed";
+  eta_minutes?: number | null;
+  eta_text?: string | null;
+  vehicle?: string | null;
+  driver?: {
+    name: string;
+    phone: string;
+    vehicle_number: string;
+    rating?: number;
+  } | null;
+}
+
+export interface SystemPromptConfig {
+  id?: string | null;
+  version: number;
+  name: string;
+  identity: string;
+  personality: string;
+  capabilities: string[];
+  execution_policy: string;
+  security_policy: string;
+  response_format: string;
+  max_iterations: number;
+  model?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -57,6 +94,8 @@ export interface ChatMessage {
   sources: SourceReference[];
   suggested_navigation?: NavigationAction | null;
   pending_action?: PendingAction | null;
+  bookingData?: BookingData | null;
+  agentSteps?: AgentStepEvent[];
   created_at: string;
   actionResultMessage?: string | null;
 }

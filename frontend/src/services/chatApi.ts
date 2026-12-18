@@ -1,5 +1,7 @@
 import type {
   ActionConfirmResponse,
+  AgentStepEvent,
+  BookingData,
   ChatResponse,
   ChatStatusResponse,
   ConversationDetail,
@@ -8,6 +10,7 @@ import type {
   NavigationAction,
   PendingAction,
   SourceReference,
+  SystemPromptConfig,
   TokenResponse,
   UserProfile,
 } from "../types/chat";
@@ -21,6 +24,7 @@ export interface StreamDonePayload {
   message_id: string;
   suggested_navigation?: NavigationAction | null;
   pending_action?: PendingAction | null;
+  booking_data?: BookingData | null;
 }
 
 export interface StreamErrorPayload {
@@ -33,6 +37,7 @@ export interface StreamCallbacks {
   onDelta?: (delta: string) => void;
   onDone?: (payload: StreamDonePayload) => void;
   onError?: (payload: StreamErrorPayload) => void;
+  onAgentEvent?: (eventName: string, payload: AgentStepEvent) => void;
 }
 
 const API_BASE =
@@ -218,6 +223,15 @@ export const chatApi = {
         callbacks.onDone?.(parsed as StreamDonePayload);
       } else if (eventName === "error" && parsed && typeof parsed === "object") {
         callbacks.onError?.(parsed as StreamErrorPayload);
+      } else if (
+        (eventName.startsWith("agent.") ||
+          eventName.startsWith("tool.") ||
+          eventName.startsWith("task.") ||
+          eventName === "confirmation.required") &&
+        parsed &&
+        typeof parsed === "object"
+      ) {
+        callbacks.onAgentEvent?.(eventName, parsed as AgentStepEvent);
       }
     };
 
@@ -351,6 +365,24 @@ export const chatApi = {
       {
         method: "POST",
         body: form,
+      },
+      token
+    );
+  },
+
+  getAgentPrompt(token: string): Promise<SystemPromptConfig> {
+    return requestJson<SystemPromptConfig>("/api/v1/agent/prompt", {}, token);
+  },
+
+  updateAgentPrompt(
+    token: string,
+    payload: Omit<SystemPromptConfig, "id" | "version" | "model">
+  ): Promise<SystemPromptConfig> {
+    return requestJson<SystemPromptConfig>(
+      "/api/v1/agent/prompt",
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
       },
       token
     );

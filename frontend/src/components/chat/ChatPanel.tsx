@@ -63,6 +63,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [liveProgressLabel, setLiveProgressLabel] = useState<string | null>(null);
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
@@ -205,6 +206,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
     setMessages((prev) => [...prev, tempUserMsg, tempAssistantMsg]);
     setIsLoading(true);
+    setLiveProgressLabel(null);
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -238,6 +240,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               )
             );
           },
+          onAgentEvent: (eventName, payload) => {
+            setLiveProgressLabel(payload.detail);
+            if (eventName.startsWith("tool.") || eventName === "confirmation.required") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === tempAssistantId
+                    ? { ...m, agentSteps: [...(m.agentSteps || []), payload] }
+                    : m
+                )
+              );
+            }
+          },
           onDone: (donePayload) => {
             setMessages((prev) =>
               prev.map((m) =>
@@ -248,6 +262,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                       status: "completed",
                       suggested_navigation: donePayload.suggested_navigation ?? null,
                       pending_action: donePayload.pending_action ?? null,
+                      bookingData: donePayload.booking_data ?? null,
                     }
                   : m
               )
@@ -312,6 +327,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     } finally {
       abortControllerRef.current = null;
       setIsLoading(false);
+      setLiveProgressLabel(null);
     }
   };
 
@@ -446,7 +462,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             </div>
           )}
 
-          {isLoading && <LoadingIndicator onStop={handleStopGeneration} />}
+          {isLoading && (
+            <LoadingIndicator
+              label={liveProgressLabel || "Road Rescue Assistant is thinking..."}
+              onStop={handleStopGeneration}
+            />
+          )}
 
           <div ref={listEndRef} />
         </div>
