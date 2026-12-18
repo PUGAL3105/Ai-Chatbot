@@ -262,9 +262,7 @@ class ConversationService:
         await metrics.sse_started()
 
         try:
-            if hasattr(self.ai_service, "generate_agent_step") and is_agentic_command(
-                user_question
-            ):
+            if hasattr(self.ai_service, "generate_agent_step"):
                 orchestrator = AgentOrchestrator(
                     session=session,
                     ai_service=self.ai_service,
@@ -316,6 +314,12 @@ class ConversationService:
                     metadata={"tool_calls": agent_result.get("tool_calls_count", 0)},
                 )
                 await session.commit()
+                from datetime import datetime, timezone
+                from app.services.redis_memory import RedisAgentMemory
+
+                await RedisAgentMemory(self.settings).record_persistence_success(
+                    datetime.now(timezone.utc).isoformat()
+                )
 
                 yield format_sse_event(
                     "done",
@@ -328,6 +332,7 @@ class ConversationService:
                             else None
                         ),
                         "booking_data": agent_result.get("booking_data"),
+                        "frontend_action": agent_result.get("frontend_action"),
                     },
                 )
                 return
@@ -471,6 +476,14 @@ class ConversationService:
     async def list_conversations(
         self, current_user: AuthenticatedUser
     ) -> list[ConversationSummary]:
+        from app.services.memory_settings_service import MemorySettingsService
+
+        mem_cfg = await MemorySettingsService(
+            self.convo_repo.session, self.settings
+        ).get_settings()
+        if not mem_cfg.get("show_previous_conversations", True):
+            return []
+        max_display = int(mem_cfg.get("max_conversations_displayed", 20))
         rows = await self.convo_repo.list_user_conversations(current_user.id)
         return [
             ConversationSummary(
@@ -482,7 +495,7 @@ class ConversationService:
                 last_message_preview=preview,
                 last_message_at=last_at,
             )
-            for convo, count, preview, last_at in rows
+            for convo, count, preview, last_at in rows[:max_display]
         ]
 
     async def rename_conversation(
@@ -538,6 +551,11 @@ class ConversationService:
     ) -> None:
         convo = await self._get_owned_conversation(conversation_id, current_user)
         await self.convo_repo.soft_delete_conversation(convo)
+        from app.services.redis_memory import RedisAgentMemory
+
+        await RedisAgentMemory(self.settings).clear_session(
+            str(current_user.id), str(conversation_id)
+        )
         await self.audit_repo.record(
             event_type="conversation_deleted",
             resource_type="conversation",

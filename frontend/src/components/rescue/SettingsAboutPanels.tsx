@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { ApiError, chatApi } from "../../services/chatApi";
-import type { ChatStatusResponse, SystemPromptConfig, UserProfile } from "../../types/chat";
+import type {
+  ChatMemorySettings,
+  ChatStatusResponse,
+  MemoryMonitoringStats,
+  SystemPromptConfig,
+  UserProfile,
+} from "../../types/chat";
 import { AdminDocumentManager } from "../host/AdminDocumentManager";
 
 export interface ChatPreferences {
@@ -34,6 +40,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [docRefreshKey, setDocRefreshKey] = useState(0);
   const [promptCfg, setPromptCfg] = useState<SystemPromptConfig | null>(null);
   const [promptSaveMsg, setPromptSaveMsg] = useState<string | null>(null);
+  const [memoryCfg, setMemoryCfg] = useState<ChatMemorySettings | null>(null);
+  const [memoryStats, setMemoryStats] = useState<MemoryMonitoringStats | null>(null);
+  const [memorySaveMsg, setMemorySaveMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!token || !isAdmin) return;
@@ -43,7 +52,47 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       .catch(() => {
         // Non-blocking
       });
+    chatApi
+      .getMemorySettings(token)
+      .then((res) => {
+        setMemoryCfg(res.settings);
+        setMemoryStats(res.monitoring);
+      })
+      .catch(() => {
+        // Non-blocking
+      });
   }, [token, isAdmin]);
+
+  const handleSaveMemorySettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !memoryCfg) return;
+    setMemorySaveMsg("Saving chat history & memory settings...");
+    try {
+      const res = await chatApi.updateMemorySettings(token, {
+        redis_memory_enabled: memoryCfg.redis_memory_enabled,
+        redis_inactivity_timeout_minutes: memoryCfg.redis_inactivity_timeout_minutes,
+        max_cached_messages: memoryCfg.max_cached_messages,
+        summary_ttl_minutes: memoryCfg.summary_ttl_minutes,
+        task_state_ttl_minutes: memoryCfg.task_state_ttl_minutes,
+        pending_action_ttl_minutes: memoryCfg.pending_action_ttl_minutes,
+        pg_permanent_history_enabled: memoryCfg.pg_permanent_history_enabled,
+        pg_auto_persistence_enabled: memoryCfg.pg_auto_persistence_enabled,
+        pg_restoration_enabled: memoryCfg.pg_restoration_enabled,
+        pg_retention_days: memoryCfg.pg_retention_days,
+        restore_previous_conversation: memoryCfg.restore_previous_conversation,
+        show_previous_conversations: memoryCfg.show_previous_conversations,
+        max_conversations_displayed: memoryCfg.max_conversations_displayed,
+        allow_new_conversation: memoryCfg.allow_new_conversation,
+      });
+      setMemoryCfg(res.settings);
+      setMemoryStats(res.monitoring);
+      setMemorySaveMsg(`Saved Chat Memory Settings v${res.settings.version}.`);
+    } catch (err) {
+      setMemorySaveMsg(
+        err instanceof ApiError ? err.message : "Failed to save memory settings."
+      );
+    }
+  };
 
   const handleSavePrompt = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -278,6 +327,241 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               Save Prompt Version
             </button>
             {promptSaveMsg && <p className="rr-muted-note">{promptSaveMsg}</p>}
+          </form>
+        </div>
+      )}
+
+      {token && isAdmin && memoryCfg && (
+        <div className="rr-card rr-mt-16" aria-label="Chat History and Memory Settings">
+          <h3>Chat History &amp; Memory Settings (v{memoryCfg.version})</h3>
+          <p className="rr-muted-note">
+            Configure Redis inactivity caching, PostgreSQL durable restoration, and conversation display behavior across all workers.
+          </p>
+
+          {memoryStats && (
+            <dl className="rr-status-dl">
+              <div>
+                <dt>Redis Connection</dt>
+                <dd>{memoryStats.redis_status}</dd>
+              </div>
+              <div>
+                <dt>Current Redis Timeout</dt>
+                <dd>{memoryCfg.redis_inactivity_timeout_minutes} min</dd>
+              </div>
+              <div>
+                <dt>Max Cached Messages</dt>
+                <dd>{memoryCfg.max_cached_messages}</dd>
+              </div>
+              <div>
+                <dt>PostgreSQL Persistence</dt>
+                <dd>{memoryCfg.pg_auto_persistence_enabled ? "Enabled" : "Disabled"}</dd>
+              </div>
+              <div>
+                <dt>PostgreSQL Restoration</dt>
+                <dd>{memoryCfg.pg_restoration_enabled ? "Enabled" : "Disabled"}</dd>
+              </div>
+              <div>
+                <dt>Active Cached Conversations</dt>
+                <dd>{memoryStats.active_cached_conversations}</dd>
+              </div>
+              <div>
+                <dt>Persisted Conversations</dt>
+                <dd>{memoryStats.persisted_conversations}</dd>
+              </div>
+              <div>
+                <dt>Cache Expirations / Restorations</dt>
+                <dd>
+                  {memoryStats.cache_expiration_events} / {memoryStats.pg_restoration_events}
+                </dd>
+              </div>
+              <div>
+                <dt>Last Successful Persistence</dt>
+                <dd>{memoryStats.last_successful_persistence_at || "None recorded yet"}</dd>
+              </div>
+            </dl>
+          )}
+
+          <form onSubmit={handleSaveMemorySettings} className="modal-form rr-mt-16">
+            <label className="rr-toggle-row">
+              <input
+                type="checkbox"
+                checked={memoryCfg.redis_memory_enabled}
+                onChange={(e) =>
+                  setMemoryCfg({ ...memoryCfg, redis_memory_enabled: e.target.checked })
+                }
+              />
+              <span>Enable Redis conversation memory (short-term sliding cache)</span>
+            </label>
+            <label>
+              Redis Inactivity Timeout (minutes, 1–1440) — Refreshed on each valid user turn
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={memoryCfg.redis_inactivity_timeout_minutes}
+                onChange={(e) =>
+                  setMemoryCfg({
+                    ...memoryCfg,
+                    redis_inactivity_timeout_minutes: Number(e.target.value) || 30,
+                  })
+                }
+              />
+            </label>
+            <label>
+              Maximum Cached Messages (4–100) — Maximum recent messages retained in Redis per session
+              <input
+                type="number"
+                min={4}
+                max={100}
+                value={memoryCfg.max_cached_messages}
+                onChange={(e) =>
+                  setMemoryCfg({
+                    ...memoryCfg,
+                    max_cached_messages: Number(e.target.value) || 20,
+                  })
+                }
+              />
+            </label>
+            <label>
+              Conversation Summary TTL (minutes, 5–2880) — Retention for rolling conversation summaries
+              <input
+                type="number"
+                min={5}
+                max={2880}
+                value={memoryCfg.summary_ttl_minutes}
+                onChange={(e) =>
+                  setMemoryCfg({
+                    ...memoryCfg,
+                    summary_ttl_minutes: Number(e.target.value) || 60,
+                  })
+                }
+              />
+            </label>
+            <label>
+              Agent Task-State TTL (minutes, 1–1440) — Retention for recent tool execution status
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={memoryCfg.task_state_ttl_minutes}
+                onChange={(e) =>
+                  setMemoryCfg({
+                    ...memoryCfg,
+                    task_state_ttl_minutes: Number(e.target.value) || 30,
+                  })
+                }
+              />
+            </label>
+            <label>
+              Pending Confirmation TTL (minutes, 1–120) — Expiry window for staged confirmation actions
+              <input
+                type="number"
+                min={1}
+                max={120}
+                value={memoryCfg.pending_action_ttl_minutes}
+                onChange={(e) =>
+                  setMemoryCfg({
+                    ...memoryCfg,
+                    pending_action_ttl_minutes: Number(e.target.value) || 10,
+                  })
+                }
+              />
+            </label>
+            <label className="rr-toggle-row">
+              <input
+                type="checkbox"
+                checked={memoryCfg.pg_permanent_history_enabled}
+                onChange={(e) =>
+                  setMemoryCfg({ ...memoryCfg, pg_permanent_history_enabled: e.target.checked })
+                }
+              />
+              <span>Enable permanent PostgreSQL chat history (source of truth)</span>
+            </label>
+            <label className="rr-toggle-row">
+              <input
+                type="checkbox"
+                checked={memoryCfg.pg_auto_persistence_enabled}
+                onChange={(e) =>
+                  setMemoryCfg({ ...memoryCfg, pg_auto_persistence_enabled: e.target.checked })
+                }
+              />
+              <span>Enable automatic message persistence immediately on each turn</span>
+            </label>
+            <label className="rr-toggle-row">
+              <input
+                type="checkbox"
+                checked={memoryCfg.pg_restoration_enabled}
+                onChange={(e) =>
+                  setMemoryCfg({ ...memoryCfg, pg_restoration_enabled: e.target.checked })
+                }
+              />
+              <span>Enable automatic restoration from PostgreSQL when Redis expires</span>
+            </label>
+            <label>
+              Permanent History Retention (days, blank = unlimited)
+              <input
+                type="number"
+                min={1}
+                max={3650}
+                placeholder="Unlimited"
+                value={memoryCfg.pg_retention_days ?? ""}
+                onChange={(e) =>
+                  setMemoryCfg({
+                    ...memoryCfg,
+                    pg_retention_days: e.target.value ? Number(e.target.value) : null,
+                  })
+                }
+              />
+            </label>
+            <label className="rr-toggle-row">
+              <input
+                type="checkbox"
+                checked={memoryCfg.restore_previous_conversation}
+                onChange={(e) =>
+                  setMemoryCfg({ ...memoryCfg, restore_previous_conversation: e.target.checked })
+                }
+              />
+              <span>Restore previous conversation context when returning</span>
+            </label>
+            <label className="rr-toggle-row">
+              <input
+                type="checkbox"
+                checked={memoryCfg.show_previous_conversations}
+                onChange={(e) =>
+                  setMemoryCfg({ ...memoryCfg, show_previous_conversations: e.target.checked })
+                }
+              />
+              <span>Show previous conversations in Chat History</span>
+            </label>
+            <label>
+              Maximum Conversations Displayed (1–100)
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={memoryCfg.max_conversations_displayed}
+                onChange={(e) =>
+                  setMemoryCfg({
+                    ...memoryCfg,
+                    max_conversations_displayed: Number(e.target.value) || 20,
+                  })
+                }
+              />
+            </label>
+            <label className="rr-toggle-row">
+              <input
+                type="checkbox"
+                checked={memoryCfg.allow_new_conversation}
+                onChange={(e) =>
+                  setMemoryCfg({ ...memoryCfg, allow_new_conversation: e.target.checked })
+                }
+              />
+              <span>Allow starting a new conversation</span>
+            </label>
+            <button type="submit" className="rr-btn-primary">
+              Save Memory Settings
+            </button>
+            {memorySaveMsg && <p className="rr-muted-note">{memorySaveMsg}</p>}
           </form>
         </div>
       )}

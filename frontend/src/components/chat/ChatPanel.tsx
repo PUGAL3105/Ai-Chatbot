@@ -3,6 +3,7 @@ import { ApiError, chatApi } from "../../services/chatApi";
 import type {
   ChatMessage,
   ConversationSummary,
+  FrontendActionPayload,
   RouteKey,
   UserProfile,
 } from "../../types/chat";
@@ -24,6 +25,7 @@ interface ChatPanelProps {
   externalPromptRequest?: { id: number; text: string } | null;
   onClose?: () => void;
   onNavigate: (routeKey: RouteKey) => void;
+  onFrontendAction?: (action: FrontendActionPayload) => void;
   onRequireLogin: () => void;
 }
 
@@ -46,6 +48,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   onConversationsRefresh,
   externalPromptRequest = null,
   onNavigate,
+  onFrontendAction,
   onRequireLogin,
 }) => {
   const [allowedRouteKeys, setAllowedRouteKeys] = useState<Set<string>>(
@@ -267,6 +270,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   : m
               )
             );
+            if (donePayload.frontend_action) {
+              onFrontendAction?.(donePayload.frontend_action);
+            }
           },
           onError: (errPayload) => {
             streamErrorOccurred = true;

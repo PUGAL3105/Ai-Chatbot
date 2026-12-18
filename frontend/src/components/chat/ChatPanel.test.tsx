@@ -410,4 +410,41 @@ describe("ChatPanel", () => {
     });
     expect(screen.getByText("Partial streamed answer")).toBeInTheDocument();
   });
+
+  it("dispatches frontend_action from SSE done event", async () => {
+    const onFrontendAction = vi.fn();
+    vi.spyOn(chatApi, "sendMessageStream").mockImplementationOnce(
+      async (_token, _msg, _cid, callbacks) => {
+        callbacks.onMeta?.({ conversation_id: "c-fe-1", sources: [] });
+        callbacks.onDelta?.("Opening your chat history now.");
+        callbacks.onDone?.({
+          message_id: "m-fe-1",
+          suggested_navigation: null,
+          pending_action: null,
+          frontend_action: { action: "OPEN_CHAT_HISTORY", reason: "User asked" },
+        });
+      }
+    );
+
+    render(
+      <ChatPanel
+        token="jwt-token"
+        isOpen={true}
+        onNavigate={vi.fn()}
+        onFrontendAction={onFrontendAction}
+        onRequireLogin={vi.fn()}
+      />
+    );
+
+    const input = screen.getByLabelText("Message input");
+    fireEvent.change(input, { target: { value: "Open chat history" } });
+    fireEvent.click(screen.getByLabelText("Send message"));
+
+    await waitFor(() => {
+      expect(onFrontendAction).toHaveBeenCalledWith({
+        action: "OPEN_CHAT_HISTORY",
+        reason: "User asked",
+      });
+    });
+  });
 });

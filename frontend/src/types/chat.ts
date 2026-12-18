@@ -128,6 +128,20 @@ export interface ConversationDetail {
   messages: ChatMessage[];
 }
 
+export type FrontendActionType =
+  | "OPEN_CHAT_HISTORY"
+  | "OPEN_BOOKINGS"
+  | "OPEN_VEHICLES"
+  | "OPEN_PAYMENT_HISTORY"
+  | "OPEN_PROFILE"
+  | "OPEN_SETTINGS"
+  | "OPEN_ABOUT";
+
+export interface FrontendActionPayload {
+  action: FrontendActionType;
+  reason?: string | null;
+}
+
 export interface ActionConfirmResponse {
   success: boolean;
   action_id: string;
@@ -157,4 +171,47 @@ export interface DocumentItem {
   uploaded_by_email?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ChatMemorySettings {
+  version: number;
+  redis_memory_enabled: boolean;
+  redis_inactivity_timeout_minutes: number;
+  max_cached_messages: number;
+  summary_ttl_minutes: number;
+  task_state_ttl_minutes: number;
+  pending_action_ttl_minutes: number;
+  pg_permanent_history_enabled: boolean;
+  pg_auto_persistence_enabled: boolean;
+  pg_restoration_enabled: boolean;
+  pg_retention_days: number | null;
+  restore_previous_conversation: boolean;
+  show_previous_conversations: boolean;
+  max_conversations_displayed: number;
+  allow_new_conversation: boolean;
+  updated_at?: string | null;
+  restart_required_settings?: string[];
+}
+
+export interface MemoryMonitoringStats {
+  redis_status: "ok" | "degraded" | "disabled";
+  active_cached_conversations: number;
+  persisted_conversations: number;
+  cache_expiration_events: number;
+  pg_restoration_events: number;
+  last_successful_persistence_at: string | null;
+}
+
+export interface MemorySettingsResponse {
+  settings: ChatMemorySettings;
+  monitoring: MemoryMonitoringStats;
+}
+
+export interface UserMemoryPolicy {
+  restore_previous_conversation: boolean;
+  show_previous_conversations: boolean;
+  max_conversations_displayed: number;
+  allow_new_conversation: boolean;
+  redis_memory_enabled: boolean;
+  pg_restoration_enabled: boolean;
 }

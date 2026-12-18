@@ -48,7 +48,12 @@ async def lifespan(app: FastAPI):
                     await seed_initial_data(session)
             except SQLAlchemyError as exc:
                 logger.warning("startup_seed_skipped reason=%s", type(exc).__name__)
-    yield
+    try:
+        yield
+    finally:
+        from app.services.redis_memory import close_shared_redis_clients
+
+        await close_shared_redis_clients()
 
 
 _TRUSTED_PROXY_NETS = (

@@ -182,86 +182,98 @@ class AIService:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """Execute a single bounded LiteLLM tool-calling turn."""
+        """Execute a single bounded LiteLLM tool-calling turn with transient retry."""
         model = self._resolve_model()
         provider_kwargs = self._provider_kwargs(model)
+        max_attempts = max(1, self.settings.ai_max_retries + 1)
         start_time = time.monotonic()
-        try:
-            response = await acompletion(
-                model=model,
-                messages=messages,
-                tools=tools,
-                tool_choice="auto",
-                temperature=self.settings.ai_temperature,
-                max_tokens=self.settings.ai_max_output_tokens,
-                timeout=self.settings.ai_timeout_seconds,
-                **provider_kwargs,
-            )
-            choice = response.choices[0]
-            msg = choice.message
-            content = getattr(msg, "content", None) or ""
-            raw_calls = getattr(msg, "tool_calls", None) or []
-            parsed_calls: list[dict[str, Any]] = []
-            for idx, tc in enumerate(raw_calls):
-                fn = getattr(tc, "function", None)
-                tc_id = getattr(tc, "id", None) or f"call_{idx}"
-                if fn is not None:
-                    parsed_calls.append(
-                        {
-                            "id": tc_id,
-                            "name": getattr(fn, "name", ""),
-                            "arguments": getattr(fn, "arguments", "{}"),
-                        }
-                    )
-            usage = getattr(response, "usage", None)
-            token_usage = (
-                {
-                    "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
-                    "completion_tokens": int(
-                        getattr(usage, "completion_tokens", 0) or 0
-                    ),
+        last_exc: Exception | None = None
+
+        for attempt in range(1, max_attempts + 1):
+            try:
+                response = await acompletion(
+                    model=model,
+                    messages=messages,
+                    tools=tools,
+                    tool_choice="auto",
+                    temperature=self.settings.ai_temperature,
+                    max_tokens=self.settings.ai_max_output_tokens,
+                    timeout=self.settings.ai_timeout_seconds,
+                    **provider_kwargs,
+                )
+                choice = response.choices[0]
+                msg = choice.message
+                content = getattr(msg, "content", None) or ""
+                raw_calls = getattr(msg, "tool_calls", None) or []
+                parsed_calls: list[dict[str, Any]] = []
+                for idx, tc in enumerate(raw_calls):
+                    fn = getattr(tc, "function", None)
+                    tc_id = getattr(tc, "id", None) or f"call_{idx}"
+                    if fn is not None:
+                        parsed_calls.append(
+                            {
+                                "id": tc_id,
+                                "name": getattr(fn, "name", ""),
+                                "arguments": getattr(fn, "arguments", "{}"),
+                            }
+                        )
+                usage = getattr(response, "usage", None)
+                token_usage = (
+                    {
+                        "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+                        "completion_tokens": int(
+                            getattr(usage, "completion_tokens", 0) or 0
+                        ),
+                    }
+                    if usage
+                    else None
+                )
+                await metrics.record_ai_completion(token_usage=token_usage)
+                raw_assistant_msg = (
+                    msg.model_dump(exclude_none=True)
+                    if hasattr(msg, "model_dump")
+                    else None
+                )
+                return {
+                    "content": content.strip() if isinstance(content, str) else "",
+                    "tool_calls": parsed_calls,
+                    "assistant_message": raw_assistant_msg,
+                    "model": model,
+                    "latency_ms": int((time.monotonic() - start_time) * 1000),
+                    "token_usage": token_usage,
                 }
-                if usage
-                else None
-            )
-            await metrics.record_ai_completion(token_usage=token_usage)
-            raw_assistant_msg = (
-                msg.model_dump(exclude_none=True)
-                if hasattr(msg, "model_dump")
-                else None
-            )
-            return {
-                "content": content.strip() if isinstance(content, str) else "",
-                "tool_calls": parsed_calls,
-                "assistant_message": raw_assistant_msg,
-                "model": model,
-                "latency_ms": int((time.monotonic() - start_time) * 1000),
-                "token_usage": token_usage,
-            }
-        except _CONFIG_OR_AUTH_ERRORS as exc:
-            await metrics.record_ai_completion(failed=True)
-            logger.error(
-                "ai_agent_step_config_error model=%s error_type=%s",
-                model,
-                type(exc).__name__,
-            )
-            raise AIProviderConfigError() from exc
-        except _TRANSIENT_ERRORS as exc:
-            await metrics.record_ai_completion(failed=True)
-            logger.warning(
-                "ai_agent_step_transient_error model=%s error_type=%s",
-                model,
-                type(exc).__name__,
-            )
-            raise AIServiceUnavailableError() from exc
-        except Exception as exc:
-            await metrics.record_ai_completion(failed=True)
-            logger.error(
-                "ai_agent_step_error model=%s error_type=%s",
-                model,
-                type(exc).__name__,
-            )
-            raise AIServiceUnavailableError() from exc
+            except _CONFIG_OR_AUTH_ERRORS as exc:
+                await metrics.record_ai_completion(failed=True)
+                logger.error(
+                    "ai_agent_step_config_error model=%s error_type=%s",
+                    model,
+                    type(exc).__name__,
+                )
+                raise AIProviderConfigError() from exc
+            except _TRANSIENT_ERRORS as exc:
+                last_exc = exc
+                logger.warning(
+                    "ai_agent_step_transient_error model=%s error_type=%s attempt=%d/%d",
+                    model,
+                    type(exc).__name__,
+                    attempt,
+                    max_attempts,
+                )
+                if attempt < max_attempts:
+                    await asyncio.sleep(min(2.0 ** (attempt - 1) * 0.5, 4.0))
+                    continue
+                await metrics.record_ai_completion(failed=True)
+                raise AIServiceUnavailableError() from exc
+            except Exception as exc:
+                await metrics.record_ai_completion(failed=True)
+                logger.error(
+                    "ai_agent_step_error model=%s error_type=%s",
+                    model,
+                    type(exc).__name__,
+                )
+                raise AIServiceUnavailableError() from exc
+
+        raise AIServiceUnavailableError() from last_exc
 
     async def stream_response(
         self, messages: list[dict[str, str]]

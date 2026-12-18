@@ -198,4 +198,101 @@ describe("Road Rescue UI Shell Components", () => {
     rerender(<BookingStatusCard bookingCode="" serviceType="" location="" />);
     expect(screen.getByText("Booking details unavailable")).toBeInTheDocument();
   });
+
+  it("renders Chat History & Memory Settings for admin and persists updates", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/agent/prompt")) {
+        return new Response(
+          JSON.stringify({
+            id: null,
+            version: 1,
+            name: "Road Rescue Agent",
+            identity: "Road Rescue AI Assistant",
+            personality: "Calm",
+            capabilities: ["Assist"],
+            execution_policy: "Use tools",
+            security_policy: "Stay safe",
+            response_format: "Markdown",
+            max_iterations: 6,
+            model: "gemini/gemini-3.5-flash-lite",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/agent/memory-settings")) {
+        const method = init?.method || "GET";
+        const nextTimeout = method === "PUT" ? 45 : 30;
+        const nextVersion = method === "PUT" ? 2 : 1;
+        return new Response(
+          JSON.stringify({
+            settings: {
+              version: nextVersion,
+              redis_memory_enabled: true,
+              redis_inactivity_timeout_minutes: nextTimeout,
+              max_cached_messages: 20,
+              summary_ttl_minutes: 60,
+              task_state_ttl_minutes: 30,
+              pending_action_ttl_minutes: 10,
+              pg_permanent_history_enabled: true,
+              pg_auto_persistence_enabled: true,
+              pg_restoration_enabled: true,
+              pg_retention_days: null,
+              restore_previous_conversation: true,
+              show_previous_conversations: true,
+              max_conversations_displayed: 20,
+              allow_new_conversation: true,
+            },
+            monitoring: {
+              redis_status: "ok",
+              active_cached_conversations: 3,
+              persisted_conversations: 12,
+              cache_expiration_events: 1,
+              pg_restoration_events: 1,
+              last_successful_persistence_at: "2026-12-18T16:00:00Z",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    render(
+      <SettingsPanel
+        token="admin-jwt"
+        user={{
+          id: "u1",
+          email: "admin@example.com",
+          full_name: "Admin User",
+          roles: ["admin", "user"],
+          permissions: ["documents:manage"],
+          status: "active",
+          created_at: "2026-12-18T00:00:00Z",
+        }}
+        statusInfo={{
+          status: "online",
+          provider_configured: true,
+          rag_enabled: true,
+          allowed_routes: [],
+        }}
+        preferences={{ theme: "light", enterToSend: true, showTimestamps: true }}
+        onUpdatePreferences={vi.fn()}
+        onRequireLogin={vi.fn()}
+      />
+    );
+
+    const card = await screen.findByLabelText("Chat History and Memory Settings");
+    expect(within(card).getByText("30 min")).toBeInTheDocument();
+    expect(within(card).getByText("12")).toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Save Memory Settings" }));
+    expect(
+      await within(card).findByText("Saved Chat Memory Settings v2.")
+    ).toBeInTheDocument();
+    fetchMock.mockRestore();
+  });
 });

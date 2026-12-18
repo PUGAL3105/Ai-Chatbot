@@ -25,6 +25,20 @@ SUPPORTED_ACTIONS: dict[str, dict[str, str]] = {
         "permission": "chat:use",
         "title": "Cancel roadside booking",
     },
+    "update_vehicle_details": {
+        "permission": "chat:use",
+        "title": "Update vehicle details",
+    },
+}
+
+ALLOWED_FRONTEND_ACTIONS: set[str] = {
+    "OPEN_CHAT_HISTORY",
+    "OPEN_BOOKINGS",
+    "OPEN_VEHICLES",
+    "OPEN_PAYMENT_HISTORY",
+    "OPEN_PROFILE",
+    "OPEN_SETTINGS",
+    "OPEN_ABOUT",
 }
 
 
@@ -89,6 +103,18 @@ class ActionService:
         if action_type == "cancel_roadside_booking":
             payload["booking_code"] = str(proposed_action.get("booking_code", "")).strip()
             payload["reason"] = str(proposed_action.get("reason", "")).strip()[:300]
+        elif action_type == "update_vehicle_details":
+            for field in (
+                "vehicle_id",
+                "make",
+                "model",
+                "year",
+                "license_plate",
+                "color",
+                "default_location",
+            ):
+                if proposed_action.get(field) is not None:
+                    payload[field] = proposed_action[field]
         record = await self.convo_repo.create_action_record(
             conversation_id=conversation_id,
             message_id=message_id,
@@ -151,6 +177,11 @@ class ActionService:
                 user_id=current_user.id,
                 metadata={"action_type": record.action_type},
             )
+            from app.services.redis_memory import RedisAgentMemory
+
+            await RedisAgentMemory().clear_pending_action(
+                str(current_user.id), str(record.conversation_id)
+            )
             return ActionConfirmResponse(
                 success=True,
                 action_id=record.id,
@@ -182,12 +213,57 @@ class ActionService:
                     "booking_code": booking_code,
                 },
             )
+            from app.services.redis_memory import RedisAgentMemory
+
+            await RedisAgentMemory().clear_pending_action(
+                str(current_user.id), str(record.conversation_id)
+            )
             return ActionConfirmResponse(
                 success=True,
                 action_id=record.id,
                 status="executed",
                 message=f"Booking #{cancelled['booking_code']} has been cancelled.",
                 result=cancelled,
+            )
+
+        if record.action_type == "update_vehicle_details":
+            from app.services.road_rescue_service import RoadRescueService
+
+            rescue = RoadRescueService(self.convo_repo.session, self.audit_repo)
+            updated_vehicle = await rescue.update_vehicle_details(
+                current_user,
+                vehicle_id=record.payload.get("vehicle_id"),
+                make=record.payload.get("make"),
+                model=record.payload.get("model"),
+                year=record.payload.get("year"),
+                license_plate=record.payload.get("license_plate"),
+                color=record.payload.get("color"),
+                default_location=record.payload.get("default_location"),
+            )
+            record.status = "executed"
+            record.result = updated_vehicle
+            await self.audit_repo.record(
+                event_type="action_executed",
+                resource_type="action",
+                resource_id=str(record.id),
+                outcome="executed",
+                user_id=current_user.id,
+                metadata={
+                    "action_type": record.action_type,
+                    "vehicle_id": updated_vehicle.get("vehicle_id"),
+                },
+            )
+            from app.services.redis_memory import RedisAgentMemory
+
+            await RedisAgentMemory().clear_pending_action(
+                str(current_user.id), str(record.conversation_id)
+            )
+            return ActionConfirmResponse(
+                success=True,
+                action_id=record.id,
+                status="executed",
+                message=f"Vehicle {updated_vehicle.get('make', '')} {updated_vehicle.get('model', '')} updated successfully.".strip(),
+                result=updated_vehicle,
             )
 
         ticket_ref = f"SUP-{str(record.id)[:8].upper()}"
@@ -205,6 +281,11 @@ class ActionService:
             outcome="executed",
             user_id=current_user.id,
             metadata={"action_type": record.action_type, "ticket_id": ticket_ref},
+        )
+        from app.services.redis_memory import RedisAgentMemory
+
+        await RedisAgentMemory().clear_pending_action(
+            str(current_user.id), str(record.conversation_id)
         )
         return ActionConfirmResponse(
             success=True,

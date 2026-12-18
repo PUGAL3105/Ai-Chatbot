@@ -17,6 +17,9 @@ class ObservabilityMetrics:
     ai_provider_errors: int = 0
     prompt_tokens_total: int = 0
     completion_tokens_total: int = 0
+    cache_expiration_events: int = 0
+    pg_restoration_events: int = 0
+    last_successful_persistence_at: str | None = None
     _latencies_ms: deque[float] = field(default_factory=lambda: deque(maxlen=500))
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 

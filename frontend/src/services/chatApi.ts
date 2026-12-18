@@ -2,16 +2,20 @@ import type {
   ActionConfirmResponse,
   AgentStepEvent,
   BookingData,
+  ChatMemorySettings,
   ChatResponse,
   ChatStatusResponse,
   ConversationDetail,
   ConversationSummary,
   DocumentItem,
+  FrontendActionPayload,
+  MemorySettingsResponse,
   NavigationAction,
   PendingAction,
   SourceReference,
   SystemPromptConfig,
   TokenResponse,
+  UserMemoryPolicy,
   UserProfile,
 } from "../types/chat";
 
@@ -25,6 +29,7 @@ export interface StreamDonePayload {
   suggested_navigation?: NavigationAction | null;
   pending_action?: PendingAction | null;
   booking_data?: BookingData | null;
+  frontend_action?: FrontendActionPayload | null;
 }
 
 export interface StreamErrorPayload {
@@ -386,5 +391,27 @@ export const chatApi = {
       },
       token
     );
+  },
+
+  getMemorySettings(token: string): Promise<MemorySettingsResponse> {
+    return requestJson<MemorySettingsResponse>("/api/v1/agent/memory-settings", {}, token);
+  },
+
+  updateMemorySettings(
+    token: string,
+    payload: Omit<ChatMemorySettings, "version" | "updated_at" | "restart_required_settings">
+  ): Promise<MemorySettingsResponse> {
+    return requestJson<MemorySettingsResponse>(
+      "/api/v1/agent/memory-settings",
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+      token
+    );
+  },
+
+  getMemoryPolicy(token: string): Promise<UserMemoryPolicy> {
+    return requestJson<UserMemoryPolicy>("/api/v1/agent/memory-policy", {}, token);
   },
 };

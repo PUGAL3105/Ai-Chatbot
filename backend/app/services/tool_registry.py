@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import AuthorizationError, InputValidationError
 from app.repositories.user_repository import AuthenticatedUser
-from app.services.action_service import ActionService
+from app.services.action_service import ALLOWED_FRONTEND_ACTIONS, ActionService
 from app.services.road_rescue_service import RoadRescueService
 
 
@@ -59,6 +59,24 @@ class CancelBookingArgs(BaseModel):
 class SupportRequestArgs(BaseModel):
     summary: str = Field(min_length=3, max_length=500)
     category: str = Field(default="roadside", max_length=64)
+
+
+class SearchChatHistoryArgs(BaseModel):
+    query: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class FrontendActionArgs(BaseModel):
+    action: Literal[
+        "OPEN_CHAT_HISTORY",
+        "OPEN_BOOKINGS",
+        "OPEN_VEHICLES",
+        "OPEN_PAYMENT_HISTORY",
+        "OPEN_PROFILE",
+        "OPEN_SETTINGS",
+        "OPEN_ABOUT",
+    ]
+    reason: str | None = Field(default=None, max_length=200)
 
 
 @dataclass
@@ -227,6 +245,28 @@ class ToolRegistry:
                 "category": args.category,
             }
 
+        async def _search_history(
+            args: SearchChatHistoryArgs, user: AuthenticatedUser, _idem: str
+        ):
+            return await self.rescue.search_chat_history(
+                user, query=args.query, limit=args.limit
+            )
+
+        async def _last_failed(_args: EmptyArgs, user: AuthenticatedUser, _idem: str):
+            return await self.rescue.get_last_failed_execution(user)
+
+        async def _frontend_action(
+            args: FrontendActionArgs, _user: AuthenticatedUser, _idem: str
+        ):
+            if args.action not in ALLOWED_FRONTEND_ACTIONS:
+                raise InputValidationError(
+                    f"Unsupported frontend action '{args.action}'."
+                )
+            return {
+                "dispatched": True,
+                "frontend_action": {"action": args.action, "reason": args.reason},
+            }
+
         specs = [
             RegisteredTool(
                 "get_user_profile",
@@ -246,10 +286,10 @@ class ToolRegistry:
             ),
             RegisteredTool(
                 "update_vehicle_details",
-                "Update or register the user's vehicle details (make, model, year, license_plate, color, default_location).",
+                "Stage a vehicle registration update (make, model, year, license_plate, color, default_location) for user confirmation.",
                 UpdateVehicleArgs,
                 "chat:use",
-                False,
+                True,
                 _update_vehicle,
             ),
             RegisteredTool(
@@ -331,6 +371,30 @@ class ToolRegistry:
                 "create_ticket",
                 True,
                 _create_support,
+            ),
+            RegisteredTool(
+                "search_chat_history",
+                "Search the authenticated user's persisted PostgreSQL chat conversations and messages by keyword.",
+                SearchChatHistoryArgs,
+                "chat:use",
+                False,
+                _search_history,
+            ),
+            RegisteredTool(
+                "get_last_failed_execution",
+                "Retrieve the user's most recent failed or unsuccessful agentic request and its error details.",
+                EmptyArgs,
+                "chat:use",
+                False,
+                _last_failed,
+            ),
+            RegisteredTool(
+                "trigger_frontend_action",
+                "Trigger a supported UI navigation action (OPEN_CHAT_HISTORY, OPEN_BOOKINGS, OPEN_VEHICLES, OPEN_PAYMENT_HISTORY, OPEN_PROFILE, OPEN_SETTINGS, OPEN_ABOUT).",
+                FrontendActionArgs,
+                "chat:use",
+                False,
+                _frontend_action,
             ),
         ]
         for tool in specs:

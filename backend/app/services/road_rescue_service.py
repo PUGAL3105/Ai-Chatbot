@@ -9,6 +9,9 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import AuthorizationError, InputValidationError, NotFoundError
 from app.db.models import (
+    AgentExecutionRecord,
+    Conversation,
+    Message,
     PaymentRecord,
     RoadsideBooking,
     ServiceProvider,
@@ -423,3 +426,76 @@ class RoadRescueService:
             }
             for p, code in res.all()
         ]
+
+    async def search_chat_history(
+        self,
+        current_user: AuthenticatedUser,
+        query: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Search durable PostgreSQL conversations & messages owned by current_user."""
+        safe_limit = min(max(1, limit), 20)
+        stmt = (
+            select(Conversation)
+            .where(Conversation.user_id == current_user.id)
+            .order_by(Conversation.updated_at.desc())
+        )
+        convos = (await self.session.execute(stmt)).scalars().all()
+        q = (query or "").strip().lower()
+        results: list[dict[str, Any]] = []
+        for convo in convos:
+            msg_stmt = (
+                select(Message)
+                .where(Message.conversation_id == convo.id)
+                .order_by(Message.created_at.asc())
+            )
+            msgs = (await self.session.execute(msg_stmt)).scalars().all()
+            title = convo.title or "Untitled conversation"
+            matched_snippets = [
+                f"{m.role}: {m.content[:180]}"
+                for m in msgs
+                if not q or q in m.content.lower() or q in title.lower()
+            ]
+            if q and not matched_snippets:
+                continue
+            results.append(
+                {
+                    "conversation_id": str(convo.id),
+                    "title": title,
+                    "message_count": len(msgs),
+                    "updated_at": convo.updated_at.isoformat(),
+                    "snippets": matched_snippets[-3:]
+                    if matched_snippets
+                    else [f"{m.role}: {m.content[:180]}" for m in msgs[-2:]],
+                }
+            )
+            if len(results) >= safe_limit:
+                break
+        return results
+
+    async def get_last_failed_execution(
+        self, current_user: AuthenticatedUser
+    ) -> dict[str, Any]:
+        """Return the most recent failed agent execution record for current_user."""
+        stmt = (
+            select(AgentExecutionRecord)
+            .where(
+                AgentExecutionRecord.user_id == current_user.id,
+                AgentExecutionRecord.status == "failed",
+            )
+            .order_by(AgentExecutionRecord.created_at.desc())
+            .limit(1)
+        )
+        rec = (await self.session.execute(stmt)).scalar_one_or_none()
+        if rec is None:
+            return {"found": False, "message": "No failed requests found on your account."}
+        return {
+            "found": True,
+            "execution_id": str(rec.id),
+            "session_id": rec.session_id,
+            "command_text": rec.command_text,
+            "status": rec.status,
+            "error_message": rec.error_message,
+            "steps": rec.steps,
+            "created_at": rec.created_at.isoformat(),
+        }

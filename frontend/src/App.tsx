@@ -14,6 +14,8 @@ import type {
   AppView,
   ChatStatusResponse,
   ConversationSummary,
+  FrontendActionPayload,
+  FrontendActionType,
   RouteKey,
   UserProfile,
 } from "./types/chat";
@@ -179,6 +181,36 @@ export function App(): React.ReactElement {
     }
   };
 
+  const handleFrontendAction = (payload: FrontendActionPayload) => {
+    const allowed: Set<FrontendActionType> = new Set([
+      "OPEN_CHAT_HISTORY",
+      "OPEN_BOOKINGS",
+      "OPEN_VEHICLES",
+      "OPEN_PAYMENT_HISTORY",
+      "OPEN_PROFILE",
+      "OPEN_SETTINGS",
+      "OPEN_ABOUT",
+    ]);
+    if (!allowed.has(payload.action)) return;
+    if (payload.action === "OPEN_CHAT_HISTORY") {
+      if (token) {
+        void chatApi
+          .listConversations(token)
+          .then(setConversations)
+          .catch(() => {});
+      }
+      setActiveView("chat_history");
+    } else if (payload.action === "OPEN_SETTINGS") {
+      setActiveView("settings");
+    } else if (payload.action === "OPEN_ABOUT") {
+      setActiveView("about");
+    } else if (payload.action === "OPEN_PROFILE") {
+      setActiveView("settings");
+    } else {
+      setActiveView("chat_home");
+    }
+  };
+
   const handleRenameConversation = async (id: string, title: string) => {
     if (!token) return;
     const updated = await chatApi.renameConversation(token, id, title);
@@ -236,6 +268,7 @@ export function App(): React.ReactElement {
               onConversationsRefresh={setConversations}
               externalPromptRequest={externalPromptRequest}
               onNavigate={handleNavigateRoute}
+              onFrontendAction={handleFrontendAction}
               onRequireLogin={() => setShowLoginModal(true)}
             />
           )}

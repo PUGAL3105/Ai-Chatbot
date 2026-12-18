@@ -428,3 +428,33 @@ class AgentExecutionRecord(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ChatMemorySettings(Base):
+    __tablename__ = "chat_memory_settings"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # Redis settings
+    redis_memory_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    redis_inactivity_timeout_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    max_cached_messages: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    summary_ttl_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    task_state_ttl_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    pending_action_ttl_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    # PostgreSQL settings
+    pg_permanent_history_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    pg_auto_persistence_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    pg_restoration_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    pg_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    # User experience settings
+    restore_previous_conversation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    show_previous_conversations: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    max_conversations_displayed: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    allow_new_conversation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
