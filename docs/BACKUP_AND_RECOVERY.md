@@ -1,49 +1,50 @@
 # Backup & Disaster Recovery Guide
 
-## 1. What Must Be Backed Up
+## 1. Recovery Objectives
+
+| Metric | Target | Notes |
+|---|---|---|
+| **RPO (Recovery Point Objective)** | **24 hours** (daily 02:00 UTC/local backup) | Can be reduced to **< 15 minutes** if managed PostgreSQL PITR / WAL archiving is enabled in production. |
+| **RTO (Recovery Time Objective)** | **< 15 minutes** | Single-command `pg_restore` into target PostgreSQL 16 + `pgvector` instance. |
+
+## 2. What Must Be Backed Up
 
 | Asset | Storage | Backup Method | Criticality |
 |---|---|---|---|
-| Relational data & 384-dim `pgvector` embeddings | PostgreSQL 16 (`pgdata` volume) | `pg_dump -Fc` (includes schema, rows, `vector` extension, HNSW indexes) | Critical |
-| FastEmbed model cache (`BAAI/bge-small-en-v1.5`) | `fastembed_cache` volume | Re-downloadable on startup; cache backup optional | Low |
-| Uploaded source documents | Extracted & stored as `documents` + `document_chunks` in PostgreSQL | Covered by `pg_dump` | Critical |
-| Rate-limit counters | Redis (`redisdata` volume) | Ephemeral sliding window (TTL <= 60s); no cold-backup needed | Low |
-| Secrets (`backend/.env`) | Host / Secret Manager | Encrypted vault / KMS outside git | Critical |
+| Relational data, Alembic state & 384-dim `pgvector` embeddings | PostgreSQL 16 (`pgdata`) | `pg_dump -Fc` (schema, rows, `vector` extension, HNSW indexes) | Critical |
+| Uploaded source documents | `documents` & `document_chunks` in PostgreSQL | Covered by `pg_dump` | Critical |
+| FastEmbed model cache (`BAAI/bge-small-en-v1.5`) | `fastembed_cache` volume | Re-downloadable on startup | Low |
+| Rate-limit & session memory | Redis (`redisdata`) | Ephemeral TTL (`<= 1800s`); no cold backup required | Low |
+| Secrets (`backend/.env`) | Host / Secret Manager | Encrypted vault / KMS outside Git | Critical |
 
-## 2. Backup Procedure
+## 3. Automated Scheduling & Encryption
 
-Run the automated script from the repository root:
+### Daily Scheduled Backup
+- **Windows Host:** Run `.\scripts\register_backup_task.ps1` (registers daily `02:00` task executing `backup_postgres.ps1 -Encrypt`).
+- **Linux Host (cron):**
+  ```cron
+  0 2 * * * cd /opt/chatbot && pwsh -File ./scripts/backup_postgres.ps1 -OutputDir /var/backups/chatbot -KeepDays 14 -Encrypt -UploadOffHost
+  ```
 
-```powershell
-.\scripts\backup_postgres.ps1 -OutputDir .\backups -KeepDays 14
-```
-
-Manual equivalent:
-
-```powershell
-docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > .\backups\chatbot_pgvector_manual.dump
-```
-
-## 3. Retention & Security
-
-- **Retention:** Keep daily backups for 14 days (`-KeepDays 14`) and weekly snapshots for 90 days in off-host encrypted storage (e.g., S3/GCS with SSE-KMS).
-- **Security:** Backup files contain user emails, password hashes, conversation history, and internal document chunks. Restrict directory permissions, encrypt at rest before off-site transfer, and never commit `backups/` or `.dump` files to Git.
+### Encryption & Off-Host Object Storage
+- **Encryption before off-host transfer:** Pass `-Encrypt` with `BACKUP_ENCRYPTION_KEY` (stored in host secret manager, min 16 chars). `backup_postgres.ps1` derives separate 256-bit encryption and MAC keys via PBKDF2-HMAC-SHA256 (`100,000` iterations) and writes **AES-256-CBC + HMAC-SHA256** `.dump.enc` files plus `.sha256` checksums. Plaintext `.dump` files and container `/tmp/chatbot_backup_*.dump` artifacts are always removed in `finally {}` on both success and failure.
+- **Off-host S3-compatible storage:** Pass `-UploadOffHost` with `BACKUP_S3_URI` (`s3://bucket/prefix`), optional `BACKUP_S3_ENDPOINT_URL` (HTTPS required for all non-local endpoints), and standard AWS/IAM credentials (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` or instance role — never hardcoded). Every upload is verified immediately via `aws s3api head-object` against the local file's exact `ContentLength`.
+- **Concurrent execution protection:** A PID lockfile (`.backup.lock`) prevents overlapping backup runs while automatically recovering stale locks from dead processes.
+- **Retention & Alerting:** Pruning runs only after full backup success and always preserves at least the **2 newest** valid backups regardless of `KeepDays` (`14` days default); set `BACKUP_ALERT_WEBHOOK_URL` to receive failure notifications. Logs are written to `backups/backup.log`.
 
 ## 4. Isolated Restoration & Verification Procedure
 
-**Never restore directly over a live production database.** Always test restoration into an isolated database first:
+**Never restore directly over an active development or production database.** Always verify into an isolated database first using `scripts/verify_restore.ps1`:
 
 ```powershell
-# 1. Create an isolated target database
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE chatbot_restore_test;"'
-
-# 2. Restore the custom-format dump into the isolated database
-cmd /c 'docker compose exec -T postgres sh -c "pg_restore -U \"$POSTGRES_USER\" -d chatbot_restore_test --no-owner --no-acl" < .\backups\chatbot_pgvector_YYYYMMDD_HHMMSS.dump'
-
-# 3. Verify pgvector extension, HNSW index, and row counts
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d chatbot_restore_test -c "\dx vector"'
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d chatbot_restore_test -c "SELECT count(*) AS docs FROM documents; SELECT count(*) AS chunks FROM document_chunks;"'
-
-# 4. Clean up the isolated test database
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "DROP DATABASE chatbot_restore_test;"'
+# Verify an encrypted (or plain .dump) backup into an isolated database and clean up automatically:
+.\scripts\verify_restore.ps1 -BackupFile .\backups\chatbot_pgvector_YYYYMMDD_HHMMSS.dump.enc
 ```
+
+`verify_restore.ps1` validates HMAC-SHA256 before decrypting, restores into `chatbot_restore_verify`, asserts `alembic_version` (`0002_agentic_road_rescue`), `pgvector`, HNSW index count (`pg_indexes`), sequences (`pg_sequences`), and Road Rescue table counts, and cleans up all temporary files and databases in `finally {}`.
+
+Manual disaster recovery steps into a fresh PostgreSQL instance:
+1. Decrypt `.dump.enc` (if encrypted) using `BACKUP_ENCRYPTION_KEY`.
+2. Create the target database with `pgvector` support and run `pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl <dump_file>`.
+3. Verify `alembic current` matches `0002_agentic_road_rescue` and check row counts in `users`, `vehicles`, `service_providers`, `roadside_bookings`, `agent_execution_records`, `documents`, and `document_chunks`.
+4. Start the backend (`docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.tls.yml up -d`) and verify `/health/ready`.

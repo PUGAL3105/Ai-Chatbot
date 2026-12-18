@@ -3,7 +3,7 @@
 services:
   postgres:
     restart: unless-stopped
-    ports: []
+    ports: !reset []
     networks:
       - backend_net
     security_opt:
@@ -13,7 +13,7 @@ services:
 
   redis:
     restart: unless-stopped
-    ports: []
+    ports: !reset []
     networks:
       - backend_net
     security_opt:
@@ -23,7 +23,7 @@ services:
 
   backend:
     restart: unless-stopped
-    ports: []
+    ports: !reset []
     networks:
       - backend_net
       - edge_net

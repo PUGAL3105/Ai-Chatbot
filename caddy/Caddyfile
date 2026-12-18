@@ -1,0 +1,20 @@
+# Production TLS Termination (Caddy 2)
+# Requires PUBLIC_DOMAIN environment variable (e.g. app.your-domain.tld)
+# Caddy automatically redirects HTTP (:80) -> HTTPS (:443) and provisions Let's Encrypt TLS.
+
+{$PUBLIC_DOMAIN} {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy frontend:80 {
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+	}
+}

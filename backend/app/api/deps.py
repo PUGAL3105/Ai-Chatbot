@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthenticationError, AuthorizationError
 from app.core.rate_limit import (
+    LoginBruteForceGuard,
     RateLimiter,
     RedisSlidingWindowRateLimiter,
     SlidingWindowRateLimiter,
@@ -26,6 +27,19 @@ from app.services.rag_service import RagService
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 _rate_limiter: RateLimiter | None = None
+_login_guard: LoginBruteForceGuard | None = None
+
+
+def get_login_guard(settings: Settings = Depends(get_settings)) -> LoginBruteForceGuard:
+    global _login_guard
+    if _login_guard is None:
+        _login_guard = LoginBruteForceGuard(
+            redis_url=settings.redis_url,
+            max_attempts_per_ip=settings.auth_login_max_attempts_per_ip,
+            max_attempts_per_account=settings.auth_login_max_attempts_per_account,
+            window_seconds=settings.auth_login_window_seconds,
+        )
+    return _login_guard
 
 
 def get_rate_limiter(settings: Settings = Depends(get_settings)) -> RateLimiter:

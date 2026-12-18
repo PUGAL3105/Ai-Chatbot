@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import ipaddress
 import logging
 import time
 import uuid
@@ -48,6 +49,29 @@ async def lifespan(app: FastAPI):
             except SQLAlchemyError as exc:
                 logger.warning("startup_seed_skipped reason=%s", type(exc).__name__)
     yield
+
+
+_TRUSTED_PROXY_NETS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+)
+
+
+def _is_trusted_proxy(host: str | None) -> bool:
+    """Trust forwarded proto headers only from local/private Docker bridge proxies."""
+    if not host:
+        return False
+    if host == "testclient":
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+        return any(addr in net for net in _TRUSTED_PROXY_NETS)
+    except ValueError:
+        return False
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -109,6 +133,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").lower()
+        client_host = request.client.host if request.client else None
+        if cfg.app_env == "production" and (
+            request.url.scheme == "https"
+            or (forwarded_proto == "https" and _is_trusted_proxy(client_host))
+        ):
+            response.headers["Strict-Transport-Security"] = (
+                "max-age=31536000; includeSubDomains"
+            )
         return response
 
     @app.exception_handler(AppError)

@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -65,6 +66,9 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     rate_limit_requests: int = Field(default=30, ge=1)
     rate_limit_window_seconds: int = Field(default=60, ge=1)
+    auth_login_max_attempts_per_ip: int = Field(default=5, ge=1)
+    auth_login_max_attempts_per_account: int = Field(default=10, ge=1)
+    auth_login_window_seconds: int = Field(default=60, ge=1)
     max_request_body_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
     conversation_context_messages: int = Field(default=10, ge=2, le=50)
 
@@ -106,6 +110,25 @@ class Settings(BaseSettings):
                 )
             if len(self.jwt_secret_key) < 32:
                 raise ValueError("JWT_SECRET_KEY must be at least 32 characters in production.")
+        if self.app_env == "production":
+            origins = self.cors_origins_list
+            if not origins:
+                raise ValueError("CORS_ORIGINS must be explicitly configured in production.")
+            for origin in origins:
+                if origin == "*" or "<" in origin:
+                    raise ValueError(
+                        "CORS_ORIGINS must not contain wildcards or placeholders in production."
+                    )
+                parsed = urlparse(origin)
+                host = (parsed.hostname or "").lower()
+                if parsed.scheme != "https" or not host:
+                    raise ValueError(
+                        f"Production CORS origin '{origin}' must use https://."
+                    )
+                if host in {"localhost", "127.0.0.1", "0.0.0.0"}:
+                    raise ValueError(
+                        f"Production CORS origin '{origin}' must not reference localhost."
+                    )
 
     def active_provider_name(self) -> str:
         return self.ai_model.split("/", 1)[0].lower()

@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_login_guard
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthenticationError, AuthorizationError
+from app.core.rate_limit import LoginBruteForceGuard
 from app.core.security import create_access_token, verify_password
 from app.db.session import get_db_session
 from app.repositories.audit_repository import AuditRepository
@@ -13,12 +14,31 @@ from app.schemas.auth import LoginRequest, TokenResponse, UserProfile
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
 
+def _extract_client_ip(request: Request) -> str:
+    from app.main import _is_trusted_proxy
+
+    peer_ip = request.client.host if request.client else ""
+    if _is_trusted_proxy(peer_ip):
+        xff = request.headers.get("x-forwarded-for", "")
+        if xff:
+            return xff.split(",")[0].strip()
+        xri = request.headers.get("x-real-ip", "").strip()
+        if xri:
+            return xri
+    return peer_ip or "unknown"
+
+
 @router.post("/login", response_model=TokenResponse)
 async def login(
+    request: Request,
     payload: LoginRequest,
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
+    login_guard: LoginBruteForceGuard = Depends(get_login_guard),
 ) -> TokenResponse:
+    client_ip = _extract_client_ip(request)
+    reservation_id = await login_guard.acquire_attempt(client_ip, payload.email)
+
     user_repo = UserRepository(session)
     audit_repo = AuditRepository(session)
     user = await user_repo.get_by_email(payload.email)
@@ -34,6 +54,8 @@ async def login(
 
     if user.status != "active":
         raise AuthorizationError("User account is disabled.")
+
+    await login_guard.release_attempt(client_ip, payload.email, reservation_id)
 
     auth_user = user_repo.to_authenticated_user(user)
     token = create_access_token(
